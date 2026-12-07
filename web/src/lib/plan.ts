@@ -1,5 +1,5 @@
 import type { PlayResult } from "../types";
-import { canDirectPlay, containerNative, nativeAudio } from "./compat";
+import { canDirectPlay, containerNative, dvRoute, nativeAudio } from "./compat";
 import { device } from "./device";
 import { RemuxSession, RemuxUnsupported, remuxSupported } from "./remux";
 import { classify, SourceUnreachable } from "./failure";
@@ -30,7 +30,8 @@ async function openSession(sources: string[], startAt: number, lang: string): Pr
   let reached = false; // some URL answered with an error about the file itself
   for (const src of sources) {
     const opening = RemuxSession.open(src, startAt, lang);
-    const late = new Promise<null>((r) => setTimeout(() => r(null), 14000));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), 14000)));
     try {
       const s = await Promise.race([opening, late]);
       if (s) return s;
@@ -39,6 +40,8 @@ async function openSession(sources: string[], startAt: number, lang: string): Pr
       if (e instanceof RemuxUnsupported) throw e; // the file itself is the problem, another URL won't help
       if (classify(e) === "media") reached = true; // read, but not readable: try the next URL, then report it
       // network or CORS trouble on this URL: try the same-origin proxy next
+    } finally {
+      clearTimeout(timer);
     }
   }
   if (!reached) throw new SourceUnreachable("Couldn't reach this file in time");
@@ -65,7 +68,10 @@ export async function planFile(res: PlayResult, startAt: number, lang: string, o
   const dv = device();
   const forceRemux = opts.forceRemux ?? false;
   const hints = res.hints;
-  if (hints.hdr.includes("DV") && dv.browser !== "safari") return { stage: "hls", note: "Dolby Vision isn't supported on this device, so TorBox converts it" };
+  const dvr = dvRoute(hints);
+  if (dvr === "transcode") return { stage: "hls", note: "This Dolby Vision file has no HDR10 layer this device can show, so TorBox converts it" };
+  // Native DV (Apple, MP4): play as-is. Anything else in the file (audio) is checked by the runtime fallbacks.
+  if (dvr === "native" && !forceRemux && !preferProxy) return { stage: "direct", src: res.url, note: "Dolby Vision" };
 
   // Fast path: a file whose name says it plays natively here (MP4 + H.264/HEVC-with-decoder, AAC or unnamed
   // audio, one track) starts at once. Reading the file first cost seconds (a 7.7 MB index through the tunnel)
@@ -101,7 +107,7 @@ export async function planFile(res: PlayResult, startAt: number, lang: string, o
     (aud.length === 0 ||
       (aud.length === 1
         ? nativeAudio(aud[0].codec)
-        : dv.browser === "safari" && ["mp4", "mov"].includes(cont) && aud.every((a) => nativeAudio(a.codec))));
+        : dv.webkit && ["mp4", "mov"].includes(cont) && aud.every((a) => nativeAudio(a.codec))));
   if (directOk) {
     session.destroy();
     return { stage: "direct", src: res.url, note: "" };

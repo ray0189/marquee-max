@@ -8,6 +8,7 @@
 interface Graph {
   ctx: AudioContext;
   gain: GainNode;
+  off: () => void;
 }
 
 const graphs = new WeakMap<HTMLMediaElement, Graph>();
@@ -40,7 +41,7 @@ export function setBoost(video: HTMLMediaElement, factor: number): boolean {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.25;
     source.connect(gain).connect(limiter).connect(ctx.destination);
-    g = { ctx, gain };
+    g = { ctx, gain, off: () => undefined };
     graphs.set(video, g);
     // Once the video's sound runs through Web Audio, Chromium paces the video by it: a suspended context (after a
     // seek, a tab switch, a device change) leaves the picture frozen with plenty buffered. Keep it running.
@@ -48,7 +49,12 @@ export function setBoost(video: HTMLMediaElement, factor: number): boolean {
       if (ctx.state === "suspended" && !video.paused) void ctx.resume();
     };
     ctx.addEventListener("statechange", wake);
-    for (const ev of ["play", "playing", "seeked", "waiting"]) video.addEventListener(ev, wake);
+    const evs = ["play", "playing", "seeked", "waiting"];
+    for (const ev of evs) video.addEventListener(ev, wake);
+    g.off = () => {
+      ctx.removeEventListener("statechange", wake);
+      for (const ev of evs) video.removeEventListener(ev, wake);
+    };
   }
   if (g.ctx.state === "suspended") void g.ctx.resume();
   g.gain.gain.setTargetAtTime(Math.max(1, Math.min(2, factor)), g.ctx.currentTime, 0.02);
@@ -67,4 +73,14 @@ export function boostOn(video: HTMLMediaElement): boolean {
 }
 export function boostState(video: HTMLMediaElement): string {
   return graphs.get(video)?.ctx.state ?? "";
+}
+
+/** Close a video's audio engine when the player goes away. Browsers allow only a handful of live AudioContexts
+ *  (Safari/iOS especially); one leaked per episode or source switch eventually breaks sound. */
+export function disposeBoost(video: HTMLMediaElement | null | undefined): void {
+  const g = video && graphs.get(video);
+  if (!g) return;
+  g.off();
+  graphs.delete(video!);
+  void g.ctx.close().catch(() => undefined);
 }

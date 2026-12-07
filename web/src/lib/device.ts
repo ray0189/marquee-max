@@ -15,8 +15,19 @@ export interface Device {
   /** Media Source Extensions (iPhone only has the "managed" flavour, iOS 17.1+). */
   mse: boolean;
   nativeHls: boolean;
+  /** WebKit engine: Safari, and every browser on iPhone/iPad (Apple requires WebKit there). */
+  webkit: boolean;
   hevc: boolean;
+  /** HEVC Main10 (what HDR10/HLG/Dolby Vision base layers use). Not implied by `hevc` (8-bit Main). */
+  hevc10: boolean;
   av1: boolean;
+  /** AV1 10-bit (HDR AV1). */
+  av1hdr: boolean;
+  /** Dolby Vision decode (profile 5/8 in MP4, "dvh1"). Apple devices with DV hardware, some TV browsers. */
+  dolbyVision: boolean;
+  /** Filled in asynchronously by probeHardware(): true when the decoder is reported power-efficient (hardware).
+   *  undefined until known; never used to refuse playback, only to rank sources. */
+  hw: { hevc?: boolean; av1?: boolean; avc?: boolean };
   /** Natively playable audio inside MP4/MSE. */
   audio: { aac: boolean; ac3: boolean; eac3: boolean; opus: boolean; flac: boolean; mp3: boolean };
   hdr: boolean;
@@ -64,8 +75,12 @@ function detect(): Device {
 
   const mse = !!msConstructor();
   const nativeHls = can("application/vnd.apple.mpegurl") || can("application/x-mpegURL");
+  const webkit = ios || browser === "safari";
   const hevc = supports('video/mp4; codecs="hvc1.1.6.L120.90"') || supports('video/mp4; codecs="hev1.1.6.L120.90"');
+  const hevc10 = supports('video/mp4; codecs="hvc1.2.4.L153.B0"') || supports('video/mp4; codecs="hev1.2.4.L153.B0"');
   const av1 = supports('video/mp4; codecs="av01.0.08M.08"');
+  const av1hdr = supports('video/mp4; codecs="av01.0.13M.10.0.110.09.16.09.0"') || supports('video/mp4; codecs="av01.0.13M.10"');
+  const dolbyVision = supports('video/mp4; codecs="dvh1.08.06"') || supports('video/mp4; codecs="dvh1.05.06"');
   const audio = {
     aac: supports('audio/mp4; codecs="mp4a.40.2"'),
     ac3: supports('audio/mp4; codecs="ac-3"'),
@@ -86,8 +101,42 @@ function detect(): Device {
 
   const name = ios ? (ipad ? "iPad" : "iPhone") : android ? (kind === "tablet" ? "Android tablet" : "Android phone") : os === "mac" ? "Mac" : os === "windows" ? "Windows PC" : os === "linux" ? "Linux" : "Browser";
   const br = { safari: "Safari", chrome: "Chrome", edge: "Edge", firefox: "Firefox", samsung: "Samsung Internet", other: "" }[browser];
-  return { os, kind, browser, mse, nativeHls, hevc, av1, audio, hdr, maxRes, saveData, label: [name, br].filter(Boolean).join(" · ") };
+  return { os, kind, browser, mse, nativeHls, webkit, hevc, hevc10, av1, av1hdr, dolbyVision, hw: {}, audio, hdr, maxRes, saveData, label: [name, br].filter(Boolean).join(" · ") };
 }
 
 let cached: Device | null = null;
 export const device = (): Device => (cached ??= detect());
+/** Tests only: forget the detected profile. */
+export const resetDevice = () => void (cached = null);
+
+/** Memory budgets: phones, tablets (iPadOS reports itself as a Mac, so never decide this from the UA) and TV
+ *  browsers get far less than a desktop; WebKit kills a tab that goes over, which looks like a black screen. */
+export const lowMemory = () => device().kind !== "desktop";
+
+/**
+ * Ask the browser which decoders are hardware-backed (MediaCapabilities `powerEfficient`). Hardware decode means
+ * cooler phones, longer battery and no dropped frames on 4K. Result is cached on the device profile and only
+ * used to rank sources; playback decisions still use the synchronous checks above.
+ */
+let hwProbe: Promise<void> | null = null;
+export function probeHardware(): Promise<void> {
+  const mc = typeof navigator !== "undefined" ? (navigator as Navigator & { mediaCapabilities?: MediaCapabilities }).mediaCapabilities : undefined;
+  if (!mc?.decodingInfo) return Promise.resolve();
+  return (hwProbe ??= (async () => {
+    const d = device();
+    const q = async (contentType: string, width: number, height: number, bitrate: number) => {
+      try {
+        const r = await mc.decodingInfo({ type: "media-source", video: { contentType, width, height, bitrate, framerate: 24 } });
+        return r.supported ? r.powerEfficient : false;
+      } catch {
+        return undefined;
+      }
+    };
+    const [hevc, av1, avc] = await Promise.all([
+      q('video/mp4; codecs="hvc1.2.4.L153.B0"', 3840, 2160, 40_000_000),
+      q('video/mp4; codecs="av01.0.13M.10"', 3840, 2160, 25_000_000),
+      q('video/mp4; codecs="avc1.640028"', 1920, 1080, 8_000_000),
+    ]);
+    d.hw = { hevc, av1, avc };
+  })());
+}

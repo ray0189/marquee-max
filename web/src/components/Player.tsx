@@ -4,10 +4,10 @@ import { AlertTriangle, ArrowLeft, Loader2, SkipForward, VolumeX, X, Zap } from 
 import type { AudioTrack as VAudioTrack } from "@vidstack/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, img, post, sessionHeaders, withSession } from "../api";
-import { isSafari, playPath } from "../lib/compat";
-import { device } from "../lib/device";
+import { isWebKit, playPath } from "../lib/compat";
+import { device, lowMemory, probeHardware } from "../lib/device";
 import { epLabel, fmtSize } from "../lib/format";
-import { boostOn, boostState, wakeBoost } from "../lib/boost";
+import { boostOn, boostState, disposeBoost, wakeBoost } from "../lib/boost";
 import { HlsWarmer } from "../lib/hlsWarm";
 import { classify, NET_RETRIES, nextStep, retryDelayMs, SourceUnreachable, type FailureKind } from "../lib/failure";
 import { planFile, type Plan, type Stage } from "../lib/plan";
@@ -72,7 +72,16 @@ export function Player(p: Props) {
     setRemuxAudios([]);
   };
 
-  useEffect(() => warmRemux(), []);
+  useEffect(() => {
+    warmRemux();
+    void probeHardware();
+  }, []);
+  // The <video> actually playing (from the provider, never a document-wide lookup that can find a stale one).
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const readyRef = useRef<PlayResult | null>(null);
+  readyRef.current = ready;
+  const falling = useRef(false); // a fallback is in progress: later triggers for the same failure are ignored
+  const hlsRetries = useRef(0);
   const t0 = useRef(Date.now());
   const [startMs, setStartMs] = useState<number | null>(null);
   const resumeAt = useRef(p.resume);
@@ -167,6 +176,8 @@ export function Player(p: Props) {
     audioChecked.current = false;
     tried.current = new Set();
     netRetries.current = 0;
+    hlsRetries.current = 0;
+    falling.current = false;
     directRes.current = null;
     autoLang.current = false;
     setNative([]);
@@ -219,7 +230,14 @@ export function Player(p: Props) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.type, p.id, p.season, p.episode, p.hash, p.waitForRelease, p.release, playReq, fail, realise]);
-  useEffect(() => () => dropRemux(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () => {
+      dropRemux();
+      window.clearTimeout(stallTimer.current);
+      disposeBoost(videoRef.current);
+    },
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // Elapsed seconds while preparing, so a slow transcode doesn't look like a hang.
   useEffect(() => {
@@ -233,9 +251,24 @@ export function Player(p: Props) {
   // a slow or dropped connection retries the same file and never transcodes (lib/failure.ts, ADR 002).
   // The position is kept either way.
   const fallback = useCallback(
-    async (from: Stage, reason = "", kind: FailureKind = "media") => {
-      console.warn("[marquee] playback stopped", { from, kind, reason });
+    async (from: Stage, reason = "", kind: FailureKind = "media", internal = false) => {
       if (from === "hls") return;
+      // onError, the remux session and the watchdog can all report the same failure within milliseconds; only the
+      // first one acts, and only for the source that is actually loaded (not one already replaced).
+      if (!internal && (falling.current || readyRef.current?.mode !== from)) return;
+      console.warn("[marquee] playback stopped", { from, kind, reason });
+      falling.current = true;
+      try {
+        await fallbackStep(from, reason, kind);
+      } finally {
+        if (!internal) falling.current = false;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [playReq, realise, audio, fail, p],
+  );
+  const fallbackStep = async (from: Exclude<Stage, "hls">, reason: string, kind: FailureKind) => {
+    {
       const step = nextStep(from, kind, tried.current, netRetries.current, remuxSupported() && !!directRes.current);
       tried.current.add(from);
       resumeAt.current = Math.max(placeNow(), resumeAt.current > 5 && lastPos.current < 1 ? resumeAt.current : 0);
@@ -270,7 +303,7 @@ export function Player(p: Props) {
           try {
             plan = await planFile(d, resumeAt.current, prefLang(), { preferProxy: true, forceRemux: true });
           } catch (e) {
-            if (e instanceof SourceUnreachable) return void fallbackRef.current("remux", e.message, "network");
+            if (e instanceof SourceUnreachable) return await fallbackRef.current("remux", e.message, "network", true);
             throw e;
           }
           if (plan.stage === "remux") {
@@ -278,7 +311,7 @@ export function Player(p: Props) {
             if (res) return void setReady(res);
           }
           plan.session?.destroy();
-          if (plan.stage !== "hls") return void fallbackRef.current("remux", "couldn't repackage this file", "media");
+          if (plan.stage !== "hls") return await fallbackRef.current("remux", "couldn't repackage this file", "media", true);
           // the file itself can't be repackaged here: fall through to the transcode
         }
         if (!tried.current.has("hls")) {
@@ -292,11 +325,43 @@ export function Player(p: Props) {
       } catch (e) {
         fail(e);
       }
-    },
-    [playReq, realise, audio, fail, p],
-  );
-  const fallbackRef = useRef<(s: Stage, reason?: string, kind?: FailureKind) => Promise<void>>(async () => undefined);
+    }
+  };
+  const fallbackRef = useRef<(s: Stage, reason?: string, kind?: FailureKind, internal?: boolean) => Promise<void>>(async () => undefined);
   fallbackRef.current = fallback;
+
+  // TorBox HLS hiccups (a dropped segment, a decoder reset, a stream that never starts): reload the same stream
+  // at the same second, twice at most. This is already the transcode; nothing here ever *starts* a transcode.
+  const recoverHls = useCallback(
+    async (why: string) => {
+      if (hlsRetries.current >= 2) {
+        const msg = `The stream stopped working${why ? ` (${why})` : ""}.`;
+        setError(msg);
+        return void p.onFail(msg);
+      }
+      hlsRetries.current += 1;
+      console.warn("[marquee] hls recovery", hlsRetries.current, why);
+      resumeAt.current = placeNow();
+      resumed.current = false;
+      playing.current = false;
+      setReady(null);
+      setStatus(`Reconnecting to the stream (${hlsRetries.current} of 2)…`);
+      try {
+        await new Promise((r) => setTimeout(r, 1500 * hlsRetries.current));
+        setReady(await playReq("hls", audio));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [playReq, audio, fail, p.onFail],
+  );
+  useEffect(() => {
+    if (ready?.mode !== "hls") return;
+    // TorBox can take a while to produce the first segments of a 4K transcode; give it a minute.
+    const t = window.setTimeout(() => !playing.current && void recoverHls("it didn't start"), 60000);
+    return () => window.clearTimeout(t);
+  }, [ready, recoverHls]);
 
   // Never started? Don't leave the viewer staring at a spinner. A remux that keeps receiving data is slow, not
   // stuck (a 4K file over a modest link), so it gets more time as long as bytes keep arriving.
@@ -458,7 +523,7 @@ export function Player(p: Props) {
             className="h-full w-full"
             title={p.title}
             src={{ src: ready.url, type: ready.mime } as PlayerSrc}
-            crossOrigin={ready.mode === "hls" && !isSafari ? "anonymous" : undefined}
+            crossOrigin={ready.mode === "hls" && !isWebKit() ? "anonymous" : undefined}
             playsInline
             preload="auto" // let the browser buffer as far ahead as it allows (it held only ~10-25 s on "metadata")
             autoPlay
@@ -472,7 +537,7 @@ export function Player(p: Props) {
               // Stuck "loading" with video already buffered right ahead: wake a suspended audio engine (volume
               // boost) and nudge the playhead past whatever boundary the decoder is stuck on.
               window.clearTimeout(stallTimer.current);
-              const vw = document.querySelector("video");
+              const vw = videoRef.current;
               if (vw && !stallStart.current) {
                 stallStart.current = performance.now();
                 let ahead = 0;
@@ -480,7 +545,7 @@ export function Player(p: Props) {
                 stallInfo.current = { ahead, ready: vw.readyState, net: vw.networkState };
               }
               stallTimer.current = window.setTimeout(() => {
-                const v = document.querySelector("video");
+                const v = videoRef.current;
                 if (!v || v.paused || v.seeking) return;
                 let ahead = 0;
                 for (let i = 0; i < v.buffered.length; i++) if (v.currentTime >= v.buffered.start(i) - 0.1 && v.currentTime <= v.buffered.end(i)) ahead = v.buffered.end(i) - v.currentTime;
@@ -497,7 +562,7 @@ export function Player(p: Props) {
               // Report freezes over 1.5 s (mode, buffer state, boost) so their cause can be found in the server log.
               const secs = stallStart.current ? (performance.now() - stallStart.current) / 1000 : 0;
               stallStart.current = 0;
-              const v = document.querySelector("video");
+              const v = videoRef.current;
               if (secs > 1.5 && v && stallInfo.current && progressed.current) {
                 const body = JSON.stringify({
                   mode: ready.mode, secs: +secs.toFixed(1), at: +v.currentTime.toFixed(1), ahead: +stallInfo.current.ahead.toFixed(1),
@@ -512,6 +577,11 @@ export function Player(p: Props) {
               if (!detail.muted) setSoundBlocked(false);
             }}
             onProviderSetup={(provider) => {
+              const v = (provider as { video?: unknown }).video;
+              if (v instanceof HTMLVideoElement) {
+                if (videoRef.current && videoRef.current !== v) disposeBoost(videoRef.current);
+                videoRef.current = v;
+              }
               if (remux.current && isVideoProvider(provider)) remux.current.bind(provider.video);
             }}
             onProviderChange={(provider) => {
@@ -519,7 +589,7 @@ export function Player(p: Props) {
                 provider.library = () => import("hls.js");
                 // Buffer two minutes ahead (up to ten when the stream is light), capped in bytes so phones stay within
                 // their memory; hls.js trims to fit by itself. Safari plays HLS natively and buffers on its own.
-                provider.config = { maxBufferLength: 120, maxMaxBufferLength: 600, maxBufferSize: (/iPhone|iPad|Android/i.test(navigator.userAgent) ? 90 : 200) * 1000 * 1000, backBufferLength: 30, enableWorker: true, capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: 6, nudgeMaxRetry: 8 };
+                provider.config = { maxBufferLength: 120, maxMaxBufferLength: 600, maxBufferSize: (lowMemory() ? 60 : 200) * 1000 * 1000, backBufferLength: 30, enableWorker: true, capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: 6, nudgeMaxRetry: 8 };
               }
             }}
             onLoadedMetadata={() => {
@@ -557,8 +627,10 @@ export function Player(p: Props) {
               // converts the audio, at the same second.
               if (ready.mode === "direct" && !audioChecked.current && progressed.current && currentTime - startedAtPos.current > 4) {
                 audioChecked.current = true;
-                const v = document.querySelector("video") as (HTMLVideoElement & { webkitAudioDecodedByteCount?: number }) | null;
-                if (v && typeof v.webkitAudioDecodedByteCount === "number" && v.webkitAudioDecodedByteCount === 0 && !v.muted && remuxSupported() && !tried.current.has("remux")) {
+                const v = videoRef.current as (HTMLVideoElement & { webkitAudioDecodedByteCount?: number; mozHasAudio?: boolean }) | null;
+                // WebKit and Chromium count decoded audio bytes; Firefox says whether it has audio at all.
+                const silent = !!v && ((typeof v.webkitAudioDecodedByteCount === "number" && v.webkitAudioDecodedByteCount === 0) || v.mozHasAudio === false);
+                if (v && silent && !v.muted && remuxSupported() && !tried.current.has("remux")) {
                   void fallbackRef.current("direct", "no sound from this file's audio here");
                   return;
                 }
@@ -574,6 +646,7 @@ export function Player(p: Props) {
                 if (!progressed.current) startedAtPos.current = currentTime;
                 progressed.current = true;
                 netRetries.current = 0;
+                if (currentTime - startedAtPos.current > 30) hlsRetries.current = 0;
                 lastPos.current = currentTime;
               }
               const d = player.current?.duration ?? 0;
@@ -591,17 +664,15 @@ export function Player(p: Props) {
             onEnded={() => p.next && p.onNext()}
             onError={(detail) => {
               if (ready.mode !== "hls") return void fallback(ready.mode as Stage, detail?.message ?? "", classify(detail));
-              const why = [detail?.code, detail?.message].filter(Boolean).join(" ");
-              const msg = `The stream stopped working${why ? ` (${why})` : ""}.`;
               console.error("[marquee] playback error", detail);
-              setError(msg);
-              p.onFail(msg);
+              void recoverHls([detail?.code, detail?.message].filter(Boolean).join(" "));
             }}
           >
             <MediaProvider>
               {subs.map((s) => {
                 const src = withSession(subShift ? `${s.url}&shift=${subShift}` : s.url);
-                return <Track key={`${s.id}:${src}`} src={src} kind="subtitles" label={s.label} lang={s.lang} default={s.label === subPick} />;
+                // Keyed without the session token: a token refresh must not reload every track and lose the choice.
+                return <Track key={`${s.id}:${subShift}`} src={src} kind="subtitles" label={s.label} lang={s.lang} default={s.label === subPick} />;
               })}
             </MediaProvider>
             <PlayerControls

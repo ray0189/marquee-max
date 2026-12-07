@@ -8,7 +8,8 @@
  * at the current time, which is why it is instant and needs no new TorBox stream.
  */
 import type { Conversion, Input, InputAudioTrack } from "mediabunny";
-import { isManagedMse, msConstructor } from "./device";
+import { device, isManagedMse, lowMemory, msConstructor } from "./device";
+import { foldProcess, needsFold } from "./downmix";
 
 export class RemuxUnsupported extends Error {}
 
@@ -19,7 +20,9 @@ export interface RemuxAudio {
   codec: string;
   copy: boolean; // false => converted in the browser (see `out`)
   out: "aac" | "flac" | null; // codec used when converting
-  channels: number; // of the source track; 7.1 (TrueHD/Atmos, DTS-HD MA) is mixed down when converted
+  channels: number; // of the source track
+  /** Channels actually delivered when converted (copied tracks keep all of theirs). */
+  outChannels?: number;
 }
 
 export interface TrackInfo {
@@ -33,7 +36,10 @@ export interface TrackInfo {
 export { audioScore } from "./audio";
 import { audioScore } from "./audio";
 
-const COPY_OK = new Set(["aac", "mp3", "opus", "flac"]);
+// Copied untouched whenever the browser's MSE accepts them: no decode/encode work (battery) and no downmix, so
+// 5.1/7.1 and Dolby Atmos (E-AC-3 JOC) reach the OS audio stack as they are. Safari/iOS, Edge and many TV browsers
+// take AC-3/E-AC-3 this way (and pass them on to AirPlay/HDMI receivers); others convert below.
+export const COPY_OK = new Set(["aac", "mp3", "opus", "flac", "ac3", "eac3"]);
 // How far ahead to keep converted: as much as fits in a memory budget at this file's real bitrate, between
 // 1 and 10 minutes (about 5 minutes of a typical 1080p WEB file, about 1 minute of a 4K remux). Browsers cap
 // what a page may hold for MSE playback (~150 MB of video in Chrome), and phones less, so it's bytes that
@@ -42,11 +48,40 @@ const BUFFER_MIN = 60;
 const BUFFER_MAX = 600;
 // Desktop 120 MB: Chrome caps buffered video at ~150 MB, and aiming at 140 MB hit that cap on 4K files
 // ("SourceBuffer is full", then a fall back to the TorBox transcode).
-const MEM_BUDGET = (/iPhone|iPad|Android/i.test(navigator.userAgent) ? 80 : 120) * 1024 * 1024;
+// Phones, tablets (incl. iPads that report a Mac user agent) and TVs: 80 MB. WebKit kills a tab that holds too much
+// media memory, which shows as a black screen or audio-only playback.
+const memBudget = () => (lowMemory() ? 80 : 120) * 1024 * 1024;
+// mediabunny's read-ahead cache sits on top of the SourceBuffers: keep it small where memory is tight.
+const readCache = () => (lowMemory() ? 48 : 160) * 1024 * 1024;
+
+/**
+ * How many channels converted sound keeps. Converting (DTS, TrueHD, or AC-3 where it can't be copied) happens in
+ * the browser, so this is about what its encoder handles correctly:
+ *  - WebKit (Safari, all iOS browsers): stereo. Its AAC encoder put 5.1 out of one speaker; Apple devices get
+ *    multichannel through E-AC-3 passthrough instead, which is copied above.
+ *  - Phones/tablets (non-WebKit): stereo. Built-in speakers and headphones are stereo and it costs less battery.
+ *  - Desktop/TV: up to 5.1 with AAC (browser AAC encoders stop at 6 channels), up to 7.1 with FLAC, when the
+ *    encoder says it supports that layout; stereo otherwise.
+ */
+export async function outputChannels(src: number, codec: "aac" | "flac"): Promise<number> {
+  const d = device();
+  if (src <= 2 || d.webkit || d.kind === "phone" || d.kind === "tablet") return Math.min(src, 2) || 2;
+  const want = Math.min(src, codec === "aac" ? 6 : 8);
+  if (codec === "flac") return want;
+  const AE = (globalThis as { AudioEncoder?: { isConfigSupported?: (c: unknown) => Promise<{ supported?: boolean }> } }).AudioEncoder;
+  try {
+    const r = await AE?.isConfigSupported?.({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: want, bitrate: 384_000 });
+    return r?.supported ? want : 2;
+  } catch {
+    return 2;
+  }
+}
 // Kept behind the playhead (for short rewinds): about 15 MB, 5-30 s depending on the bitrate. A flat 30 s was ~42 MB
 // of 4K, which with the data ahead went over Chrome's ~150 MB video cap: Chrome then evicted data itself, sometimes
 // just ahead of the playhead, and playback stalled on the hole.
 const BEHIND_BYTES = 15 * 1024 * 1024;
+// Seconds always kept ahead even when ManagedMediaSource says it has enough.
+const OS_MIN_AHEAD = 15;
 
 /** Desktop and Android: MediaSource. iPhone (iOS 17.1+): ManagedMediaSource, same idea with the OS in charge of buffering. */
 export const remuxSupported = () => {
@@ -64,6 +99,17 @@ export function warmRemux() {
 }
 
 const OUT_CPS = { aac: "mp4a.40.2", flac: "flac" } as const;
+
+/** Channel options for a converted track. Layouts mediabunny would remix by dropping channels (3.0, 5.0, 6.1, 7.1)
+ *  are folded by downmix.ts instead, so the centre (dialogue) and surrounds are never lost. */
+function channelOpts(mb: typeof import("mediabunny"), src: number, out: number) {
+  if (out === src) return {};
+  if (needsFold(src)) {
+    const target = out <= 2 ? 2 : 6;
+    return { process: foldProcess(mb, target), processedNumberOfChannels: target };
+  }
+  return { numberOfChannels: out };
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class RemuxSession {
@@ -79,6 +125,11 @@ export class RemuxSession {
   onAudioSwitched: () => void = () => undefined;
 
   private mse = new (msConstructor()!)();
+  /** ManagedMediaSource (iOS/iPadOS 17.1+, Safari 17+): the OS says when it wants data ("startstreaming") and when it
+   *  has enough ("endstreaming"), so the radio can sleep between bursts. Respected, but never below a safety
+   *  margin, so a late "startstreaming" can't starve the picture. */
+  private managed = "streaming" in this.mse;
+  private osWants = () => !this.managed || (this.mse as MediaSource & { streaming?: boolean }).streaming !== false;
   private video: HTMLVideoElement | null = null;
   private gen = 0;
   private dead = false;
@@ -116,7 +167,7 @@ export class RemuxSession {
   private async probe(preferredLang: string) {
     const mb = (this.mb = await import("mediabunny"));
     this.input = new mb.Input({
-      source: new mb.UrlSource(this.src, { parallelism: 6, maxCacheSize: 160 * 1024 * 1024, getRetryDelay: (n) => (n < 3 ? 0.8 : null) }),
+      source: new mb.UrlSource(this.src, { parallelism: lowMemory() ? 4 : 6, maxCacheSize: readCache(), getRetryDelay: (n) => (n < 3 ? 0.8 : null) }),
       formats: mb.ALL_FORMATS,
     });
     const v = await this.input.getPrimaryVideoTrack();
@@ -152,7 +203,9 @@ export class RemuxSession {
       const label = t.name || (t.languageCode && t.languageCode !== "und" ? t.languageCode.toUpperCase() : `Track ${i + 1}`);
       this.allAudio.push({ codec, lang: t.languageCode || "", label, decodable: ok });
       if (!ok) continue; // nothing here can decode it (an unusual codec, or the decoder failed to load)
-      this.audios.push({ index: i, label, lang: t.languageCode || "", codec, copy, out, channels: t.numberOfChannels || 2 });
+      const channels = t.numberOfChannels || 2;
+      const outChannels = copy ? channels : await outputChannels(channels, out!);
+      this.audios.push({ index: i, label, lang: t.languageCode || "", codec, copy, out, channels, outChannels });
     }
     const best = this.audios.reduce((bi, a, i, all) => (audioScore(a, preferredLang) > audioScore(all[bi], preferredLang) ? i : bi), 0);
     this.audioIndex = this.audios.length ? best : 0;
@@ -183,12 +236,13 @@ export class RemuxSession {
   bind(video: HTMLVideoElement) {
     this.video = video;
     if (isManagedMse()) video.disableRemotePlayback = true; // required by ManagedMediaSource (iOS) unless an AirPlay source is given
-    const open = () => void this.begin(this.startAt).catch((e) => this.fail(e));
-    if (this.mse.readyState === "open") open();
-    else this.mse.addEventListener("sourceopen", open, { once: true });
+    if (this.mse.readyState === "open") this.onOpen();
+    else this.mse.addEventListener("sourceopen", this.onOpen, { once: true });
     video.addEventListener("seeking", this.onSeeking);
     video.addEventListener("timeupdate", this.onTime);
   }
+
+  private onOpen = () => void this.begin(this.startAt).catch((e) => this.fail(e));
 
   private onSeeking = () => {
     const v = this.video;
@@ -361,9 +415,8 @@ export class RemuxSession {
           : {
               codec: audio!.out!,
               ...(audio!.out === "flac" ? { sampleFormat: "s16" as const } : {}),
-              // Converted sound is always mixed down to stereo: Safari's encoder put 5.1 out of one speaker, and
-              // browser AAC encoders take at most 5.1 anyway. Stereo plays correctly everywhere.
-              numberOfChannels: 2,
+              // See outputChannels(): stereo on WebKit and mobile, up to 5.1 (AAC) / 7.1 (FLAC) elsewhere.
+              ...channelOpts(mb, audio!.channels, audio!.outChannels ?? 2),
             }
         : { discard: true };
     const conversion = await mb.Conversion.init({
@@ -437,7 +490,7 @@ export class RemuxSession {
         if (p.type === "key" && p !== first && p.timestamp > base) firstGop = false;
         if (n++ % 24 === 0) {
           // Pace: stop while enough is buffered, or while running more than 30 s ahead of the audio lane.
-          while (!this.dead && gen === l.gen && (this.laneAhead(l) > this.aheadTarget(l) || (audioLane && !audioLane.done && l.until > audioLane.until + 30))) await sleep(300);
+          while (!this.dead && gen === l.gen && (this.laneAhead(l) > this.aheadTarget(l) || (!this.osWants() && this.laneAhead(l) > OS_MIN_AHEAD) || (audioLane && !audioLane.done && l.until > audioLane.until + 30))) await sleep(300);
           if (this.dead || gen !== l.gen) return;
         }
         await source.add(p.clone({ timestamp: p.timestamp - base }), n === 1 ? meta : undefined);
@@ -462,7 +515,7 @@ export class RemuxSession {
 
   private aheadTarget(l: Lane): number {
     if (!l.rate) return BUFFER_MIN;
-    return Math.max(20, Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, MEM_BUDGET / l.rate)) * l.squeeze);
+    return Math.max(20, Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, memBudget() / l.rate)) * l.squeeze);
   }
 
   /** Convert in growing steps, pausing while enough is buffered ahead of the playhead. */
@@ -472,7 +525,7 @@ export class RemuxSession {
       let step = 2;
       for (;;) {
         if (this.dead || gen !== l.gen) return;
-        if (this.laneAhead(l) > this.aheadTarget(l)) {
+        if (this.laneAhead(l) > this.aheadTarget(l) || (!this.osWants() && this.laneAhead(l) > OS_MIN_AHEAD)) {
           await sleep(400);
           continue;
         }
@@ -572,8 +625,10 @@ export class RemuxSession {
   destroy() {
     this.dead = true;
     this.gen++;
+    this.mse.removeEventListener("sourceopen", this.onOpen);
     this.video?.removeEventListener("seeking", this.onSeeking);
     this.video?.removeEventListener("timeupdate", this.onTime);
+    this.video = null;
     for (const l of this.lanes) {
       l.gen++;
       void (l.stop ? l.stop() : l.conversion?.cancel())?.catch(() => undefined);
