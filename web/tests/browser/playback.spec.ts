@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
       await route.fulfill({ json: {
         mode, url: '/__playback_test__/movie.m3u8?cdn_signature=fixture', mime: 'application/x-mpegURL',
         file: { name: 'fixture.mp4', size: 1000000 }, audios: [],
+        hints: { container: 'mkv', codec: 'hevc', audio: ['truehd'], hdr: ['DV'] },
       } });
     } else await route.fulfill({ json: url.pathname.includes('subtitles') ? [] : {} });
   });
@@ -33,6 +34,9 @@ test('Shaka CDN HLS: resume, repeated seeking, controls, history and cleanup', a
     await video.evaluate((v, t) => { v.currentTime = t; }, target);
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThanOrEqual(target);
     await expect.poll(() => video.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(3);
+    // A browser may pause during a programmatic seek; exercise the real resume control.
+    if (await video.evaluate(v => v.paused)) await page.getByRole('button', { name: 'Play', exact: true }).first().click();
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(target + 0.2);
   }
   await page.getByRole('button', { name: 'Pause', exact: true }).first().click();
   await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
@@ -59,7 +63,7 @@ test('manifest audio switching and external subtitle selection/sync', async ({ p
   const playCalls: string[] = [];
   await page.route('**/api/play', async route => {
     playCalls.push(route.request().postData() || '');
-    await route.fulfill({ json: { mode: 'hls', url: '/__playback_test__/multi.m3u8', mime: 'application/x-mpegURL', file: { name: 'multi.mp4', size: 1 }, audios: [] } });
+    await route.fulfill({ json: { mode: 'hls', url: '/__playback_test__/multi.m3u8', mime: 'application/x-mpegURL', file: { name: 'multi.mp4', size: 1 }, audios: [], hints: { container: 'mkv', codec: 'hevc', audio: ['truehd'], hdr: ['DV'] } } });
   });
   await page.route('**/api/subtitles/**', route => route.fulfill({ json: [{ id: 'en', label: 'English fixture', lang: 'en', url: '/captions.vtt?fixture=1' }] }));
   await page.route('**/captions.vtt?*', route => route.fulfill({ contentType: 'text/vtt', body: 'WEBVTT\n\n00:00.000 --> 00:35.000\nFixture subtitles\n' }));
@@ -80,4 +84,26 @@ test('manifest audio switching and external subtitle selection/sync', async ({ p
   await page.getByRole('button', { name: '+0.5s', exact: true }).click();
   await shifted;
   await expect(page.locator('[data-part="cue"]')).toContainText('Fixture subtitles');
+});
+
+
+test('compatible MP4 stays on the original CDN file without requesting TorBox HLS', async ({ page }) => {
+  const modes: string[] = [];
+  await page.route('**/api/play', async route => {
+    const mode = route.request().postDataJSON().mode;
+    modes.push(mode);
+    await route.fulfill({ json: {
+      mode, url: '/__playback_test__/native.mp4?signature=opaque', mime: 'video/mp4',
+      file: { name: 'native.mp4', size: 1000000 },
+      hints: { container: 'mp4', codec: 'avc', audio: ['aac'], hdr: [] },
+    } });
+  });
+  await page.goto('/tests/browser/index.html?resume=8');
+  const video = page.locator('video');
+  await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(8);
+  await expect(page.locator('[data-playback-engine]')).toHaveAttribute('data-playback-engine', 'shaka');
+  await video.evaluate(v => { v.currentTime = 25; });
+  await expect.poll(() => video.evaluate(v => v.readyState)).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(25);
+  expect(modes).toEqual(['direct']);
 });

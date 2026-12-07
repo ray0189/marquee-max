@@ -202,24 +202,8 @@ export function Player(p: Props) {
           directRes.current = direct;
           if (cancelled) return;
 
-          // Temporary diagnostic: force HLS and surface request failures.
-          if (true) {
-            setStatus("Preparing direct CDN streaming…");
-            try {
-              const hls = await playReq("hls");
-              if (cancelled) return;
-              if (hls.url) {
-                tried.current.add("hls");
-                directRef.current = direct;
-                setReady(hls);
-                return;
-              }
-            } catch (e) {
-              if (cancelled) return;
-              throw e;
-            }
-          }
-
+          // Prefer the original CDN file or a local remux. TorBox HLS remains
+          // available when this device cannot play the source's codecs/container.
           setStatus("Opening the film…");
           let plan: Plan | null = null;
           // A connection too slow to open the file retries the same file; it never switches to the transcode.

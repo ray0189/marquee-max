@@ -12,7 +12,7 @@ Shaka uses MSE on Chromium/Android and prefers native HLS on WebKit/iOS, preserv
 
 A critical Shaka error, unsupported browser, failed import or failed load remounts the existing playback engine at the saved position. Native playback and hls.js are retained. Mediabunny blob sources bypass Shaka entirely; direct-file failures retain the existing native → Mediabunny → TorBox fallback policy. Network and HLS recovery still use the existing retry limits. Shaka is disabled for the remainder of that playback selection after a failure, preventing an engine-switch loop.
 
-The initial playback planning policy from `main` is unchanged, including its preference for TorBox CDN HLS. This change does not force raw remux files through a new transport or alter TorBox transcoding decisions.
+Playback now restores the existing device-aware planner: original CDN file first when compatible, Mediabunny remux when needed, and TorBox HLS only when the device cannot handle the media. The unconditional diagnostic HLS request inherited from `main` has been removed. The working direct-CDN HLS delivery remains the fallback transport; no backend or proxy setting was changed.
 
 ## Delivery and credentials
 
@@ -52,7 +52,7 @@ npm run test:browser
 
 The browser harness mounts the real Player and its controls with mocked API responses and generated synthetic H.264/AAC HLS. A separate Vite config serves MPEG-TS as static media rather than treating `.ts` files as TypeScript. Generated media is ignored by Git and lives outside the production public directory. Chromium and WebKit run both desktop and mobile device profiles. These profiles emulate browser/device settings; they are not physical Android or iOS devices.
 
-Results on 7 December 2026:
+Initial integration results on 7 December 2026 (before the direct-first follow-up below):
 
 - Production TypeScript/Vite build passed. Existing dynamic-import and large-chunk warnings remain; Shaka is a separate lazy chunk (about 294 kB gzip).
 - 36 frontend unit tests passed, including loader routing, signed URL preservation, audio bridging, critical/recoverable errors and engine disposal during lazy loading.
@@ -62,3 +62,20 @@ Results on 7 December 2026:
 - npm audit reports 6 existing development-tool advisories (3 moderate, 1 high, 2 critical), involving Vite/Vitest and their dependencies. Their suggested fixes require major toolchain upgrades. They are not introduced by Shaka; a toolchain migration is outside this playback change.
 
 Before any separately authorized deployment, test real iPhone/iPad, Android and desktop hardware against authorized TorBox content: high-bitrate 4K HEVC remuxes, long sessions, repeated long-distance seeks, URL expiry/reconnect, multiple audio codecs, HDR, subtitles, fullscreen/PiP and casting. Measure CPU/RAM, decoder use, CDN throughput and NAS/VPS network traffic. Live TorBox/NAS behavior and physical-device performance were not tested or changed here.
+
+
+## Direct-first follow-up and Xcode iOS validation
+
+The deployed integration still inherited a temporary `if (true)` diagnostic that fetched a direct link and then immediately requested TorBox HLS for every source. Removing it restores `planFile`: compatible MP4 begins on the original CDN file, supported incompatible containers/audio use browser remux, and genuinely incompatible media still requests TorBox HLS. Connection failures keep the existing retry policy rather than causing a transcode. Secret-bearing URL rejection, optional relay configuration and HLS/CDN routing are unchanged.
+
+Regression coverage now includes compatible MP4 with resume and seeking and asserts exactly one `direct` play request and zero `hls` play requests. HLS browser fixtures explicitly describe incompatible Dolby Vision media, so those tests exercise the retained HLS fallback rather than depending on the removed override. Planner tests also cover audio/container remux, unreachable files and unsupported-media HLS fallback.
+
+Xcode Simulator testing used **iPhone 17 Pro / iOS 26.3**, controlled through Safari's visible UI:
+
+- The existing live test site authenticated and played the cached Big Buck Bunny 2160p source through Shaka/native HLS. Its info panel reported **2.5 seconds** to start; actual video frames were visible and the position advanced. This was the previously deployed build, not the new direct-first change.
+- The revised local build played a generated H.264/AAC MP4 through **Shaka · Direct play**. Its info panel reported **0.6 seconds** to start; the video advanced, backward seeking and pause worked. The local fixture API has no TorBox credentials or connection. These timings are different workloads and are not a before/after performance comparison.
+- The test-only Vite configuration now serves an isolated fixture API so the same real Player harness can be opened manually in Simulator at `http://127.0.0.1:5180/tests/browser/index.html?resume=8` after running `npm run dev -- --config vite.browser.config.ts --host 127.0.0.1 --port 5180` from `web/`. Generate test media first. This server is local only and never included in the production build.
+
+This validates iOS Simulator Safari behavior, not physical iPhone hardware decoding, battery use or sustained 4K-remux performance. The updated direct-first branch still needs separately authorized rebuild/redeployment on the test NAS for real TorBox direct-file compatibility testing. No remote deployment was performed for this follow-up.
+
+Follow-up validation: production build passed; **39 frontend unit tests**, **16 browser tests** and all **3 direct-routing checks** passed. The existing 150-test backend result above remains the baseline; backend source was not changed in this follow-up.

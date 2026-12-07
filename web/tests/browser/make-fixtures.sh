@@ -26,3 +26,6 @@ cat > __playback_test__/multi.m3u8 <<'PLAYLIST'
 #EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS="avc1.42c00c,mp4a.40.2",AUDIO="audio"
 video.m3u8
 PLAYLIST
+
+ffmpeg -hide_banner -loglevel error -y -i __playback_test__/movie.m3u8 \
+  -c copy -movflags +faststart __playback_test__/native.mp4
