@@ -1,3 +1,4 @@
+import pytest
 """Legacy (unbound) media handles stop at a persistent deadline; removing a device takes effect at once."""
 
 from datetime import datetime, timedelta, timezone
@@ -32,6 +33,7 @@ async def test_deadline_is_recorded_once_and_survives_restarts():
     assert await _deadline() == first
 
 
+@pytest.mark.usefixtures("relay_on")
 async def test_legacy_handle_accepted_before_and_refused_after_the_deadline():
     await rds.redis.flushall()
     lid, _ = await make_link("legacy")
@@ -48,6 +50,7 @@ async def test_legacy_handle_accepted_before_and_refused_after_the_deadline():
         await _set_deadline(datetime.now(timezone.utc) + timedelta(hours=24))
 
 
+@pytest.mark.usefixtures("relay_on")
 async def test_admin_removing_a_device_stops_its_streams_immediately(monkeypatch):
     """No cache flush: the admin action itself must invalidate the cached device state."""
     await rds.redis.flushall()

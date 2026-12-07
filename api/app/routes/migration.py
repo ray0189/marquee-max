@@ -151,7 +151,7 @@ async def peer_pair(request: Request):
     except limiter.RateLimited:
         raise HTTPException(429, {"code": "SLOW_DOWN", "message": "Too many pairing attempts."})
     try:
-        body = json.loads(await request.body())
+        body = json.loads(await _read_capped(request, 64 * 1024))
         return await mig.dest_pair(body if isinstance(body, dict) else {})
     except mig.MigrationError as e:
         raise _http(e)
@@ -159,9 +159,22 @@ async def peer_pair(request: Request):
         raise HTTPException(422, {"code": "PAIRING", "message": "Malformed pairing request."}) from e
 
 
+async def _read_capped(request: Request, cap: int) -> bytes:
+    """Read the body with a hard limit before it is authenticated. Content-Length alone isn't enough: a chunked
+    request has none, and request.body() would buffer whatever an unauthenticated caller sends."""
+    if int(request.headers.get("content-length") or 0) > cap:
+        raise HTTPException(413, {"code": "SIZE", "message": "Request too large."})
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > cap:
+            raise HTTPException(413, {"code": "SIZE", "message": "Request too large."})
+    return bytes(buf)
+
+
 async def _peer(request: Request, mid: str, handler) -> Response:
     """Authenticate, run, and sign the response (bound to the request nonce)."""
-    body = await request.body()
+    body = await _read_capped(request, mig.CHUNK + 1024)
     nonce = request.headers.get("x-mq-mig-nonce", "")
     try:
         row, sk = await mig.verify_request(mid, request.method, request.url.path, request.headers.get("x-mq-mig-ts", ""),

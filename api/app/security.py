@@ -77,10 +77,23 @@ def client_ip(request: Request) -> str:
     """Real viewer IP. Caddy sets X-Real-IP itself (overwriting anything a client sends), resolving
     CF-Connecting-IP / X-Forwarded-For only when they come from a trusted proxy such as cloudflared,
     so reading the raw Cloudflare header here would let anyone forge their address."""
+    peer = request.client.host if request.client else ""
     v = request.headers.get("x-real-ip")
-    if v:
+    # Only a proxy on a private/loopback network (Caddy on the compose network) may set it. If the API port is ever
+    # reached directly, a forged header can't dodge the join/admin rate limits or poison the CDN pick.
+    if v and _trusted_proxy(peer):
         return v.strip()
-    return request.client.host if request.client else ""
+    return peer
+
+
+def _trusted_proxy(host: str) -> bool:
+    import ipaddress
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host in ("testclient", "testserver")  # Starlette's in-process test client
+    return ip.is_private or ip.is_loopback
 
 
 def is_https(request: Request) -> bool:

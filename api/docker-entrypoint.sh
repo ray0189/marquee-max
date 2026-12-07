@@ -1,6 +1,7 @@
 #!/bin/sh
 # Generate the session secret once and keep it in the data volume, so no .env is needed.
 if [ -z "$SESSION_SECRET" ] && [ ! -s /data/session_secret ]; then
+  umask 077
   head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/session_secret
 fi
 # Backup & Restore: finish an interrupted restore and apply one the admin staged. This runs before the app
@@ -12,4 +13,5 @@ fi
 if [ -z "$SESSION_SECRET" ]; then
   export SESSION_SECRET="$(cat /data/session_secret)"
 fi
+[ -f /data/session_secret ] && chmod 600 /data/session_secret 2>/dev/null
 exec "$@"

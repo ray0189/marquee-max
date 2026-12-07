@@ -21,7 +21,7 @@ from ..providers import registry
 from ..db import get_db
 from ..deps import LinkInfo, _link_state, require_link
 from ..models import History, Link, iso, utcnow
-from ..http import client
+from ..relay import RelayResponse, media_type, open_upstream, passthrough_headers, range_headers
 from ..rds import redis
 from ..security import COOKIE, MAX_AGE, URL_TOKEN_AGE, client_ip, hash_token, is_https, read_media, read_session_full, sign_url_token
 
@@ -456,39 +456,96 @@ async def hls_proxy(pid: str, path: str, request: Request):
     query = request.url.query or origin.query  # segments usually need the playlist's query (it holds the token)
     if query:
         target += "?" + query
-    c = client()
-    up = await c.send(c.build_request("GET", target, timeout=httpx.Timeout(30.0, read=60.0)), stream=True)
-    if up.status_code >= 400:
+    try:
+        up = await open_upstream("GET", target, {}, httpx.Timeout(30.0, read=60.0))
+    except httpx.HTTPError as e:
+        log.warning("hls upstream failed link=%s: %s", info["link"], type(e).__name__)
+        raise HTTPException(502, {"code": "UPSTREAM", "message": f"Couldn't reach TorBox's stream server ({type(e).__name__})."}) from None
+    if up.status_code >= 300:
         await up.aclose()
         raise HTTPException(502, {"code": "UPSTREAM", "message": f"TorBox's stream server answered {up.status_code}."})
     ctype = up.headers.get("content-type", "")
     if not (path.endswith(".m3u8") or "mpegurl" in ctype.lower()):
-        # Segments are streamed through, never held whole in memory (several MB each, many viewers).
-        async def seg():
-            try:
-                async for chunk in up.aiter_raw(1 << 18):
-                    yield chunk
-            finally:
-                await up.aclose()
-
+        # Segments are streamed through, never held whole in memory, and the connection is always released.
         hdrs = {"Cache-Control": "private, max-age=3600"}
         if up.headers.get("content-length"):
             hdrs["Content-Length"] = up.headers["content-length"]
-        return StreamingResponse(seg(), media_type=ctype or "video/mp2t", headers=hdrs)
+        return RelayResponse(up, chunk=1 << 18, media_type=ctype or "video/mp2t", headers=hdrs)
     try:
-        await up.aread()
+        body = bytearray()
+        async for chunk in up.aiter_bytes():
+            body += chunk
+            if len(body) > _HLS_PLAYLIST_MAX:
+                raise HTTPException(502, {"code": "UPSTREAM", "message": "TorBox's playlist was too large."})
     finally:
         await up.aclose()
+    out = await rewrite_playlist(body.decode("utf-8", "replace"), origin, base_dir, registry.get("torbox").embeds_secret)
+    return Response(out, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+
+
+_HLS_PLAYLIST_MAX = 2 << 20
+_URI_ATTR = re.compile(r'URI="([^"]*)"')
+_PAIRED = ("#EXTINF", "#EXT-X-STREAM-INF", "#EXT-X-BYTERANGE")
+
+
+def _relay_ref(ref: str, host: str, base_dir: str) -> str | None:
+    """Map one playlist reference to a path under this relay, or None when it can't be relayed safely.
+    Relative references resolve against the relay route by themselves; absolute same-folder ones are made relative;
+    anything else (another host or folder) would either leak the token or bypass the relay."""
+    if "://" not in ref and not ref.startswith("/"):
+        return None if ".." in ref else ref
+    if ref.startswith(host + base_dir):
+        ref = ref[len(host + base_dir):]
+    elif ref.startswith(base_dir):
+        ref = ref[len(base_dir):]
+    else:
+        return None
+    return None if ".." in ref else ref
+
+
+async def _safe_ref(ref: str, host: str, base_dir: str, embeds_secret) -> str | None:
+    """Relay path for a reference, keeping its own query (per-segment CDN signatures) unless the query carries the
+    account credential; then it's dropped and the relay re-adds the stored playlist query server-side."""
+    path, _, q = ref.partition("?")
+    r = _relay_ref(path, host, base_dir)
+    if r is None or await embeds_secret(r):
+        return None
+    return f"{r}?{q}" if q and not await embeds_secret(q) else r
+
+
+async def rewrite_playlist(text: str, origin, base_dir: str, embeds_secret) -> str:
+    """Rewrite an HLS playlist so every URI (media lines and URI="..." attributes in EXT-X-KEY, EXT-X-MAP,
+    EXT-X-MEDIA, EXT-X-I-FRAME-STREAM-INF, ...) goes through this relay. A reference that can't be relayed, or
+    would still carry a credential to the browser, is dropped together with the tag that describes it, so the
+    playlist keeps its structure. Credentials in query strings are not needed: the relay re-adds the stored query."""
     host = f"{origin.scheme}://{origin.netloc}"
-    lines = []
-    for line in up.text.splitlines():
-        if line.startswith(host + base_dir):
-            line = line[len(host + base_dir):]
-        elif line.startswith(host):
-            line = None  # outside the playlist's folder: can't be relayed safely
-        if line is not None:
-            lines.append(line)
-    return Response("\n".join(lines) + "\n", media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+    lines: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            bad = False
+
+            refs = {}
+            for m in _URI_ATTR.finditer(line):
+                refs[m.group(1)] = await _safe_ref(m.group(1), host, base_dir, embeds_secret)
+            if any(v is None for v in refs.values()):
+                bad = True
+            new = _URI_ATTR.sub(lambda m: f'URI="{refs[m.group(1)]}"' if refs.get(m.group(1)) else m.group(0), line)
+            if bad or await embeds_secret(new):
+                if new.startswith("#EXT-X-KEY") or new.startswith("#EXT-X-MAP"):
+                    # Without its key or init segment nothing after it plays: fail clearly instead of silently.
+                    raise HTTPException(502, {"code": "UPSTREAM", "message": "TorBox's playlist can't be relayed safely."})
+                continue
+            lines.append(new)
+            continue
+        if not line.strip():
+            continue
+        r = await _safe_ref(line.strip(), host, base_dir, embeds_secret)
+        if r is None:
+            while lines and lines[-1].startswith(_PAIRED):  # drop the tags that described the removed entry
+                lines.pop()
+            continue
+        lines.append(r)
+    return "\n".join(lines) + "\n"
 
 
 @router.api_route("/media/{sig}", methods=["GET", "HEAD"])
@@ -517,26 +574,18 @@ async def media(sig: str, request: Request):
     if not url:
         url = await registry.get("torbox").download_url(tid, fid, None)  # /api/media handles are TorBox's
         await redis.setex(ck, 480, url)
-    headers = {"Range": request.headers["range"]} if "range" in request.headers else {}
-    c = client()
-    timeout = httpx.Timeout(30.0, read=120.0)
+    headers = range_headers(request)
     t0 = time.monotonic()
     try:
-        up = await c.send(c.build_request(request.method, url, headers=headers, timeout=timeout), stream=True)
-        for _ in range(4):  # the shared client doesn't follow redirects; CDN hops would reach the browser without a Location
-            if up.status_code not in (301, 302, 303, 307, 308) or not up.next_request:
-                break
-            nxt = up.next_request.url
-            await up.aclose()
-            up = await c.send(c.build_request(request.method, nxt, headers=headers, timeout=timeout), stream=True)
+        # The shared client doesn't follow redirects; CDN hops would reach the browser without a Location.
+        up = await open_upstream(request.method, url, headers, httpx.Timeout(30.0, read=120.0))
     except httpx.HTTPError as e:
         # Never a bare 500. The log names the error type only: the exception text can contain the CDN link, which
-        # can contain the account key. The cached link may be the problem, so drop it: the next request gets a
-        # fresh one instead of every request failing until the cache expires.
+        # can contain the account key. The cached link may be the problem, so drop it.
         log.warning("media upstream failed link=%s: %s", lid, type(e).__name__)
         await redis.delete(ck, fk)
-        raise HTTPException(502, {"code": "UPSTREAM", "message": f"Couldn't reach TorBox ({type(e).__name__})."})
-    if (up.status_code >= 300 and up.status_code != 416):
+        raise HTTPException(502, {"code": "UPSTREAM", "message": f"Couldn't reach TorBox ({type(e).__name__})."}) from None
+    if up.status_code >= 300 and up.status_code != 416:
         await up.aclose()
         await redis.delete(ck, fk)  # the signed link may have expired; the next request fetches a new one
         raise HTTPException(502, {"code": "UPSTREAM", "message": f"TorBox's server answered {up.status_code}."})
@@ -544,31 +593,9 @@ async def media(sig: str, request: Request):
         log.warning("slow media link=%s first-byte=%.1fs range=%s", lid, took, headers.get("Range", ""))
     if str(up.request.url) != url:
         await redis.setex(fk, 300, str(up.request.url))
-    out = {k: v for k, v in up.headers.items() if k.lower() in {"content-length", "content-range", "accept-ranges", "etag", "last-modified"}}
-    out.setdefault("Accept-Ranges", "bytes")
-    out["Cache-Control"] = "private, max-age=3600"
-
+    out = passthrough_headers(up)
+    ctype = media_type(up, urlsplit(str(up.request.url)).path)
     if request.method == "HEAD":
         await up.aclose()
-        return Response(status_code=up.status_code, headers=out, media_type=up.headers.get("content-type", "application/octet-stream"))
-    return _RelayResponse(up, status_code=up.status_code, headers=out, media_type=up.headers.get("content-type", "application/octet-stream"))
-
-
-class _RelayResponse(StreamingResponse):
-    """Streams an upstream (TorBox) response and always hands its pooled connection back.
-
-    Viewers cancel ranges all the time (on every seek). A close in the body generator's `finally` never runs when
-    the viewer leaves before the first byte (the generator never started), and the cancellation can cut it off
-    mid-stream. The close here runs on every exit and is shielded so the cancellation can't interrupt it.
-    (Ported from Marquee Fusion 22046b6.)
-    """
-
-    def __init__(self, up: httpx.Response, chunk: int = 1 << 20, **kw):
-        self._up = up
-        super().__init__(up.aiter_raw(chunk), **kw)  # 1 MB: 64 KB chunks kept the API CPU-bound on big 4K files
-
-    async def __call__(self, scope, receive, send):
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            await asyncio.shield(self._up.aclose())
+        return Response(status_code=up.status_code, headers=out, media_type=ctype)
+    return RelayResponse(up, status_code=up.status_code, headers=out, media_type=ctype)

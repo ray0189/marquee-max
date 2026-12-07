@@ -85,6 +85,7 @@ async def test_existing_env_and_settings_key_are_used(monkeypatch):
     assert await registry.get("torbox").key() == "admin-key-87654321"
 
 
+@pytest.mark.usefixtures("relay_on")
 async def test_torbox_play_flow_unchanged(monkeypatch):
     await store.put("torbox_key", "tb-key-12345678", secret=True)
     state = {"cached": [HASH]}
@@ -95,9 +96,10 @@ async def test_torbox_play_flow_unchanged(monkeypatch):
     assert "provider" not in res  # TorBox responses keep their exact shape
     # Same endpoints in the same order as before the provider layer.
     tb_paths = [p.rsplit("/api", 1)[-1] for p in state["paths"]]
-    assert tb_paths == ["/torrents/checkcached", "/torrents/createtorrent", "/torrents/mylist", "/torrents/requestdl", "/torrents/requestdl"]
+    # One link per viewer IP (nearest CDN), cached under play:cdn:v2 (see test_stream_routing.py).
+    assert tb_paths == ["/torrents/checkcached", "/torrents/createtorrent", "/torrents/mylist", "/torrents/requestdl"]
     assert await library.item_by_hash(HASH)  # added to the library index as before
-    assert await rds.redis.get(f"dlraw:7:0") and await rds.redis.get(f"cached:{HASH}") == "1"
+    assert await rds.redis.get("play:cdn:v2:7:0:203.0.113.5") and await rds.redis.get(f"cached:{HASH}") == "1"
 
 
 async def test_torbox_not_cached_message_unchanged():

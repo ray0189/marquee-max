@@ -179,6 +179,7 @@ async def test_url_token_scoped_to_listed_routes():
         assert r.status_code != 401
 
 
+@pytest.mark.usefixtures("relay_on")
 async def test_removing_device_stops_media_handles_and_url_tokens():
     lid, tok = await make_link()
     async with client() as c:

@@ -1,3 +1,4 @@
+import pytest
 import os
 import tempfile
 
@@ -18,3 +19,11 @@ try:
     rds.redis = fakeredis.FakeAsyncRedis(decode_responses=True)
 except ImportError:  # pragma: no cover  (CI without dev extras falls back to the real Redis service)
     pass
+
+
+@pytest.fixture
+def relay_on(monkeypatch):
+    """The server relay is opt-in (TORBOX_RELAY_FALLBACK); relay tests switch it on explicitly."""
+    from app.config import cfg
+
+    monkeypatch.setattr(cfg, "torbox_relay_fallback", True)

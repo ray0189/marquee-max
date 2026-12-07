@@ -64,6 +64,7 @@ async def _db():
     await init_db()
 
 
+@pytest.mark.usefixtures("relay_on")
 async def test_200_cancelled_ranges_leave_the_pool_healthy():
     await rds.redis.flushall()
     up_port, app_port = _port(), _port()
@@ -121,6 +122,7 @@ async def test_200_cancelled_ranges_leave_the_pool_healthy():
         await asyncio.gather(app_task, up_task, return_exceptions=True)
 
 
+@pytest.mark.usefixtures("relay_on")
 async def test_upstream_failure_is_a_clean_502_not_500():
     await rds.redis.flushall()
     lid, tok = await make_link("p502")
