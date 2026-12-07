@@ -25,6 +25,9 @@ x-api: &api
   networks: [edge, backend]
   logging: *logging
   restart: unless-stopped
+  # Runs as uid 10001 and needs no Linux capabilities.
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
 
 services:
   web:
@@ -47,6 +50,15 @@ services:
       api:
         condition: service_healthy
     mem_limit: ${WEB_MEM_LIMIT:-128m}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/robots.txt"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+      start_period: 5s
     networks: [edge]
     logging: *logging
     restart: unless-stopped
@@ -63,12 +75,19 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-      meili: { condition: service_started }
+      meili: { condition: service_healthy }
 
   worker:
     <<: *api
     command: ["python", "-m", "app.worker"]
     mem_limit: ${WORKER_MEM_LIMIT:-384m}
+    # Healthy while its Redis heartbeat (written every 30 s) is fresh.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,os,sys,time,redis; v=redis.from_url(os.environ['REDIS_URL']).get('worker:heartbeat'); sys.exit(0 if v and time.time()-json.loads(v)['at']<180 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     depends_on:
       api: { condition: service_healthy }
 
@@ -80,6 +99,7 @@ services:
       POSTGRES_DB: marquee
     volumes: [pgdata:/var/lib/postgresql/data]
     mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    security_opt: ["no-new-privileges:true"]
     networks: [backend]
     logging: *logging
     healthcheck:
@@ -95,6 +115,7 @@ services:
     volumes: [redisdata:/data]
     # maxmemory 256mb plus headroom for the AOF rewrite fork.
     mem_limit: ${REDIS_MEM_LIMIT:-448m}
+    security_opt: ["no-new-privileges:true"]
     networks: [backend]
     logging: *logging
     healthcheck:
@@ -114,7 +135,16 @@ services:
       MEILI_MAX_INDEXING_MEMORY: ${MEILI_MAX_INDEXING_MEMORY:-201326592}  # bytes (192 MiB)
       MEILI_MAX_INDEXING_THREADS: ${MEILI_MAX_INDEXING_THREADS:-1}
     volumes: [meilidata:/meili_data]
-    mem_limit: ${MEILI_MEM_LIMIT:-512m}
+    # 768m: with ~13k titles indexed it sat at ~465 MiB of 512 (91%), too close for a re-index.
+    mem_limit: ${MEILI_MEM_LIMIT:-768m}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
     networks: [backend]
     logging: *logging
     restart: unless-stopped
@@ -129,6 +159,7 @@ services:
       - ${BACKUP_DIR:-./backups}:/backups
       - appdata:/data:ro
     mem_limit: ${BACKUP_MEM_LIMIT:-256m}
+    security_opt: ["no-new-privileges:true"]
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |

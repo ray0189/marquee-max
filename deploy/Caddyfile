@@ -9,6 +9,22 @@
 		trusted_proxies static 172.16.0.0/12
 		client_ip_headers Cf-Connecting-Ip X-Forwarded-For
 	}
+	# Logs never keep stream handles or credentials: signed media/relay paths, the session header and cookies are
+	# redacted (relay aborts on every seek are logged with the full request otherwise).
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp ^/api/(media|pmedia|hls)/[^?]* /api/$1/REDACTED
+				request>uri regexp ([?&](?:mq_t|token|key|sig)=)[^&]* ${1}REDACTED
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>X-Mq-Session delete
+				request>headers>Cf-Access-Jwt-Assertion delete
+			}
+		}
+	}
 }
 
 (app) {
