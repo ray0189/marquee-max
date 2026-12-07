@@ -13,6 +13,7 @@ import { classify, NET_RETRIES, nextStep, retryDelayMs, SourceUnreachable, type 
 import { planFile, type Plan, type Stage } from "../lib/plan";
 import { prefs, setPrefs } from "../lib/prefs";
 import { audioScore, RemuxSession, remuxSupported, warmRemux } from "../lib/remux";
+import { shakaSource, ShakaProviderLoader, type ShakaAudioBridge } from "../lib/shaka";
 import { PlayerControls, type AudioOption } from "./PlayerControls";
 import type { AudioTrack, MediaType, PlayResult, Release, SubtitleTrack } from "../types";
 
@@ -44,6 +45,8 @@ const audioLabel = (a: AudioTrack, i: number) => a.title || a.name || (a.languag
 
 export function Player(p: Props) {
   const player = useRef<MediaPlayerInstance>(null);
+  const shakaBridge = useRef<ShakaAudioBridge | null>(null);
+  const [legacyEngine, setLegacyEngine] = useState(false);
   const directRef = useRef<PlayResult | null>(null); // the plain file URL, for casting while the browser remuxes
   const [ready, setReady] = useState<PlayResult | null>(null);
   const [status, setStatus] = useState("Finding the fastest route…");
@@ -165,6 +168,8 @@ export function Player(p: Props) {
     let cancelled = false;
     let settled = false; // this run handed the player a source (or failed)
     setReady(null);
+    setLegacyEngine(false);
+    shakaBridge.current = null;
     setError(null);
     setShowNext(false);
     setMismatch(null);
@@ -425,6 +430,11 @@ export function Player(p: Props) {
       }
       return;
     }
+    if (native.length > 1 && shakaBridge.current) {
+      rememberLang(native[index]?.lang);
+      shakaBridge.current.selectAudio(index);
+      return;
+    }
     if (native.length > 1 && pl?.audioTracks[index]) {
       pl.audioTracks[index].selected = true; // instant
       return;
@@ -455,7 +465,10 @@ export function Player(p: Props) {
     const want = prefLang();
     const cur = tracks.findIndex((t) => t.selected);
     const i = tracks.findIndex((t) => lang2(t.lang) === want);
-    if (i >= 0 && i !== cur && player.current?.audioTracks[i]) player.current.audioTracks[i].selected = true;
+    if (i >= 0 && i !== cur) {
+      if (shakaBridge.current) shakaBridge.current.selectAudio(i);
+      else if (player.current?.audioTracks[i]) player.current.audioTracks[i].selected = true;
+    }
   };
 
   // Transcoded streams: warm TorBox up at the scrub position before the seek happens (see hlsWarm.ts)
@@ -534,7 +547,8 @@ export function Player(p: Props) {
         {ready && !error && (
           <MediaPlayer
             ref={player}
-            key={p.hash + ":" + ready.mode + ":" + ready.url.slice(-24)}
+            key={String(legacyEngine) + ":" + p.hash + ":" + ready.mode + ":" + ready.url.slice(-24)}
+            data-playback-engine={ready.mode === "remux" ? "mediabunny" : legacyEngine ? "legacy" : "shaka"}
             storage="marquee-player"
             // Where to start: the player applies this once the film can play, and without it re-applied 0:00 over
             // our resume jump, so every resumed film showed its opening seconds first.
@@ -543,8 +557,9 @@ export function Player(p: Props) {
             keyTarget="document"
             className="h-full w-full"
             title={p.title}
-            src={{ src: ready.url, type: ready.mime } as PlayerSrc}
+            src={(ready.mode !== "remux" && !legacyEngine ? shakaSource(ready.url) : { src: ready.url, type: ready.mime }) as PlayerSrc}
             crossOrigin={ready.mode === "hls" && !isWebKit() ? "anonymous" : undefined}
+            preferNativeHLS
             playsInline
             preload="auto" // let the browser buffer as far ahead as it allows (it held only ~10-25 s on "metadata")
             autoPlay
@@ -598,6 +613,11 @@ export function Player(p: Props) {
               if (!detail.muted) setSoundBlocked(false);
             }}
             onProviderSetup={(provider) => {
+              shakaBridge.current = "watchAudio" in provider ? provider as typeof provider & ShakaAudioBridge : null;
+              shakaBridge.current?.watchAudio((list) => {
+                setNative(list);
+                applyPreferredAudio(list);
+              });
               const v = (provider as { video?: unknown }).video;
               if (v instanceof HTMLVideoElement) {
                 if (videoRef.current && videoRef.current !== v) disposeBoost(videoRef.current);
@@ -674,6 +694,7 @@ export function Player(p: Props) {
               if (p.next && d > 300) setShowNext(d - currentTime < 40);
             }}
             onAudioTracksChange={() => {
+              if (shakaBridge.current) return;
               const list = (player.current?.audioTracks ? Array.from(player.current.audioTracks as Iterable<VAudioTrack>) : []).map((t) => ({ label: t.label, lang: t.language ?? "", selected: t.selected }));
               setNative(list);
               if (list.length > 1) {
@@ -682,14 +703,30 @@ export function Player(p: Props) {
                 applyPreferredAudio(list);
               }
             }}
+            onTextTracksChange={() => {
+              // A shifted subtitle is a new track. Restore the viewer's choice
+              // explicitly; native HLS can otherwise leave the replacement disabled.
+              if (!subPick) return;
+              const track = Array.from(player.current?.textTracks ?? []).find(t => t?.label === subPick);
+              if (track && track.mode !== "showing") track.setMode("showing");
+            }}
             onEnded={() => p.next && p.onNext()}
             onError={(detail) => {
+              if (!legacyEngine && ready.mode !== "remux") {
+                resumeAt.current = placeNow();
+                resumed.current = false;
+                shakaBridge.current = null;
+                setNative([]);
+                autoLang.current = false;
+                setLegacyEngine(true);
+                return;
+              }
               if (ready.mode !== "hls") return void fallback(ready.mode as Stage, detail?.message ?? "", classify(detail));
               console.error("[marquee] playback error", detail);
               void recoverHls([detail?.code, detail?.message].filter(Boolean).join(" "));
             }}
           >
-            <MediaProvider mediaProps={ready.mode === "remux" && isManagedMse()
+            <MediaProvider loaders={[ShakaProviderLoader]} mediaProps={ready.mode === "remux" && isManagedMse()
               ? ({ disableRemotePlayback: true } as VideoHTMLAttributes<HTMLVideoElement>)
               : undefined}>
               {subs.map((s) => {
@@ -745,7 +782,7 @@ export function Player(p: Props) {
                   <p>
                     <span className={`chip ${ready.mode === "hls" ? "chip-amber" : "border-moss/40 bg-moss/10 text-moss"}`}>
                       {ready.mode !== "hls" && <Zap size={10} className="mr-1 fill-current" />}
-                      {methodLabel}
+                      {!legacyEngine && ready.mode !== "remux" ? "Shaka · " : ""}{methodLabel}
                     </span>
                   </p>
                   {ready.note && <p className="text-bone">{ready.note}</p>}

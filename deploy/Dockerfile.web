@@ -3,9 +3,9 @@ WORKDIR /app
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
-ARG APP_NAME=Marquee
+ARG APP_NAME="Marquee Max Shaka"
 ENV VITE_APP_NAME=$APP_NAME
-RUN sed -i "s/\"Marquee\"/\"$APP_NAME\"/g" public/manifest.webmanifest && npm run build
+RUN sed -i "s/\"Marquee Max Shaka\"/\"$APP_NAME\"/g" public/manifest.webmanifest && npm run build
 # Precompress text and wasm once at build time (served by Caddy's file_server `precompressed br gzip`), instead of
 # gzip-ing them on every request. Measured on the 2026-12 build: 56 files, 20.8 MB raw -> 6.6 MB gzip -6 /
 # 5.2 MB brotli -q 11. Fonts and images are already compressed and are skipped.

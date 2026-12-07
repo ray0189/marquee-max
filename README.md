@@ -1,4 +1,6 @@
-# Marquee Max
+# Marquee Max Shaka
+
+Shaka Player 5.3.7 is the primary playback engine, with native playback, hls.js and Mediabunny fallbacks. Direct TorBox CDN HLS delivery remains unchanged. See [playback changes and validation](docs/shaka-player.md).
 
 A standalone combined version of the three supplied Marquee apps. Run commands from this folder; the original versions remain untouched.
 

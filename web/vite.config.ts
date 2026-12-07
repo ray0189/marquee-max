@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-process.env.VITE_APP_NAME ||= "Marquee Max"; // also fills %VITE_APP_NAME% in index.html
+process.env.VITE_APP_NAME ||= "Marquee Max Shaka"; // also fills %VITE_APP_NAME% in index.html
 
 export default defineConfig({
   plugins: [react()],

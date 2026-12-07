@@ -29,3 +29,8 @@ tools/bench/results/
 # Private local playback benchmark inputs and scratch files
 work/
 tools/bench/live-config.json
+
+# Generated browser test media and reports
+web/tests/browser/fixtures/
+web/test-results/
+web/playwright-report/
