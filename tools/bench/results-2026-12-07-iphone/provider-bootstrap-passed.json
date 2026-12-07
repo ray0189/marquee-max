@@ -1,0 +1,15 @@
+{
+ "engine": "iphone-provider",
+ "setup": true,
+ "canPlay": true,
+ "state": {
+  "time": 4140.3965455069965,
+  "ready": 4,
+  "paused": false,
+  "remote": true,
+  "src": true,
+  "appended": 223998653
+ },
+ "mse": "open",
+ "received": 1796662328.1909811
+}

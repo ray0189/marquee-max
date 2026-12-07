@@ -10,6 +10,7 @@
 import type { Conversion, Input, InputAudioTrack } from "mediabunny";
 import { device, isManagedMse, lowMemory, msConstructor } from "./device";
 import { foldProcess, needsFold } from "./downmix";
+import { bufferTarget, conversionStep } from "./bufferPolicy";
 
 export class RemuxUnsupported extends Error {}
 
@@ -34,18 +35,16 @@ export interface TrackInfo {
 
 // Shared track selection from Main, used by the browser playback path.
 export { audioScore } from "./audio";
-import { audioScore } from "./audio";
+import { remuxAudioScore } from "./audio";
 
 // Copied untouched whenever the browser's MSE accepts them: no decode/encode work (battery) and no downmix, so
 // 5.1/7.1 and Dolby Atmos (E-AC-3 JOC) reach the OS audio stack as they are. Safari/iOS, Edge and many TV browsers
 // take AC-3/E-AC-3 this way (and pass them on to AirPlay/HDMI receivers); others convert below.
 export const COPY_OK = new Set(["aac", "mp3", "opus", "flac", "ac3", "eac3"]);
-// How far ahead to keep converted: as much as fits in a memory budget at this file's real bitrate, between
-// 1 and 10 minutes (about 5 minutes of a typical 1080p WEB file, about 1 minute of a 4K remux). Browsers cap
+// How far ahead to keep converted: as much as fits in a memory budget at this file's real bitrate, up to
+// 10 minutes (about 5 minutes of a typical 1080p WEB file, about 1 minute of a 4K remux). Browsers cap
 // what a page may hold for MSE playback (~150 MB of video in Chrome), and phones less, so it's bytes that
 // matter, not seconds.
-const BUFFER_MIN = 60;
-const BUFFER_MAX = 600;
 // Desktop 120 MB: Chrome caps buffered video at ~150 MB, and aiming at 140 MB hit that cap on 4K files
 // ("SourceBuffer is full", then a fall back to the TorBox transcode).
 // Phones, tablets (incl. iPads that report a Mac user agent) and TVs: 80 MB. WebKit kills a tab that holds too much
@@ -207,7 +206,7 @@ export class RemuxSession {
       const outChannels = copy ? channels : await outputChannels(channels, out!);
       this.audios.push({ index: i, label, lang: t.languageCode || "", codec, copy, out, channels, outChannels });
     }
-    const best = this.audios.reduce((bi, a, i, all) => (audioScore(a, preferredLang) > audioScore(all[bi], preferredLang) ? i : bi), 0);
+    const best = this.audios.reduce((bi, a, i, all) => (remuxAudioScore(a, preferredLang) > remuxAudioScore(all[bi], preferredLang) ? i : bi), 0);
     this.audioIndex = this.audios.length ? best : 0;
     // Split lanes when any track is decoded on the device with a decoder that hands audio back more slowly than
     // the copied video arrives (DTS, TrueHD): one combined stream made the video wait for it (90 s chunks).
@@ -514,8 +513,7 @@ export class RemuxSession {
   }
 
   private aheadTarget(l: Lane): number {
-    if (!l.rate) return BUFFER_MIN;
-    return Math.max(20, Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, memBudget() / l.rate)) * l.squeeze);
+    return bufferTarget(l.rate, memBudget(), l.squeeze);
   }
 
   /** Convert in growing steps, pausing while enough is buffered ahead of the playhead. */
@@ -529,10 +527,11 @@ export class RemuxSession {
           await sleep(400);
           continue;
         }
-        l.until += step;
+        const chunk = conversionStep(step, this.aheadTarget(l), this.laneAhead(l));
+        l.until += chunk;
         const before = l.appended;
         await c.execute({ until: l.until });
-        const r = (l.appended - before) / step; // this step's bytes per second of film
+        const r = (l.appended - before) / chunk; // this step's bytes per second of film
         if (r > 0) l.rate = l.rate ? l.rate * 0.7 + r * 0.3 : r;
         l.squeeze = Math.min(1, l.squeeze + 0.02);
         step = Math.min(20, Math.ceil(step * 2));
@@ -567,9 +566,22 @@ export class RemuxSession {
     await this.idle(l);
     try {
       await new Promise<void>((res, rej) => {
-        sb.addEventListener("updateend", () => res(), { once: true });
-        sb.addEventListener("error", () => rej(new Error("SourceBuffer error")), { once: true });
-        sb.appendBuffer(data as BufferSource as ArrayBuffer);
+        // Remove both listeners on every outcome. A once-only error listener otherwise survives every
+        // successful append, and synchronous quota errors leave updateend listeners behind as well.
+        const cleanup = () => {
+          sb.removeEventListener("updateend", done);
+          sb.removeEventListener("error", failed);
+        };
+        const done = () => { cleanup(); res(); };
+        const failed = () => { cleanup(); rej(new Error("SourceBuffer error")); };
+        sb.addEventListener("updateend", done);
+        sb.addEventListener("error", failed);
+        try {
+          sb.appendBuffer(data as BufferSource as ArrayBuffer);
+        } catch (e) {
+          cleanup();
+          rej(e);
+        }
       });
     } catch (e) {
       if (retry && (e as DOMException)?.name === "QuotaExceededError") {

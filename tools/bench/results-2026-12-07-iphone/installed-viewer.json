@@ -1,0 +1,10 @@
+{
+  "method": "Observed through Simulator UI after final Docker web rebuild and fresh page load",
+  "device": "iPhone 17 Pro iOS 26.3 Mobile Safari",
+  "sourceBytes": 71141028690,
+  "mode": "Browser remux",
+  "reportedStartSeconds": 0.8,
+  "resumeSeconds": 4124,
+  "observedProgressSeconds": 4131,
+  "pausedAfterTest": true
+}

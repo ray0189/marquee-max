@@ -1,11 +1,11 @@
-import { isHLSProvider, isVideoProvider, MediaPlayer, MediaProvider, Track, type MediaPlayerInstance, type PlayerSrc } from "@vidstack/react";
+import { isHLSProvider, MediaPlayer, MediaProvider, Track, type MediaPlayerInstance, type PlayerSrc } from "@vidstack/react";
 import "@vidstack/react/player/styles/default/theme.css";
 import { AlertTriangle, ArrowLeft, Loader2, SkipForward, VolumeX, X, Zap } from "lucide-react";
 import type { AudioTrack as VAudioTrack } from "@vidstack/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type VideoHTMLAttributes } from "react";
 import { api, ApiError, img, post, sessionHeaders, withSession } from "../api";
 import { isWebKit, playPath } from "../lib/compat";
-import { device, lowMemory, probeHardware } from "../lib/device";
+import { device, isManagedMse, lowMemory, probeHardware } from "../lib/device";
 import { epLabel, fmtSize } from "../lib/format";
 import { boostOn, boostState, disposeBoost, wakeBoost } from "../lib/boost";
 import { HlsWarmer } from "../lib/hlsWarm";
@@ -142,7 +142,7 @@ export function Player(p: Props) {
         remux.current = session;
         setRemuxAudios(session.audios.map((a) => ({ label: a.label, lang: a.lang, copy: a.copy })));
         setAudio(session.audioIndex);
-        resumed.current = true; // the session starts at the right second by itself
+        resumed.current = false; // bootstrap first, then seek once the native decoder is ready
         return { ...direct, mode: "remux", url: session.url, mime: "video/mp4", note: plan.note };
       }
       tried.current.add("hls");
@@ -201,7 +201,9 @@ export function Player(p: Props) {
           // A connection too slow to open the file retries the same file; it never switches to the transcode.
           for (let n = 0; !plan; n++) {
             try {
-              plan = await planFile(direct, resumeAt.current, prefLang());
+              // Safari can stay at HAVE_NOTHING when its first MSE fragment starts mid-film.
+              // Bootstrap at zero; onCanPlay applies the saved seek after decoder initialization.
+              plan = await planFile(direct, 0, prefLang());
             } catch (e) {
               if (!(e instanceof SourceUnreachable) || n >= NET_RETRIES || cancelled) throw e;
               setStatus(`Connection trouble. Trying again (${n + 1} of ${NET_RETRIES})…`);
@@ -517,7 +519,7 @@ export function Player(p: Props) {
             storage="marquee-player"
             // Where to start: the player applies this once the film can play, and without it re-applied 0:00 over
             // our resume jump, so every resumed film showed its opening seconds first.
-            currentTime={resumeAt.current > 5 ? resumeAt.current : 0}
+            currentTime={ready.mode !== "remux" && resumeAt.current > 5 ? resumeAt.current : 0}
             poster={bg}
             keyTarget="document"
             className="h-full w-full"
@@ -581,8 +583,8 @@ export function Player(p: Props) {
               if (v instanceof HTMLVideoElement) {
                 if (videoRef.current && videoRef.current !== v) disposeBoost(videoRef.current);
                 videoRef.current = v;
+                if (remux.current) remux.current.bind(v);
               }
-              if (remux.current && isVideoProvider(provider)) remux.current.bind(provider.video);
             }}
             onProviderChange={(provider) => {
               if (isHLSProvider(provider)) {
@@ -596,7 +598,7 @@ export function Player(p: Props) {
               // Jump to the resume point as soon as the length is known, before the first frame: applying it on
               // play showed (and fetched) the opening seconds first, then jumped, costing a second or two.
               const pl = player.current;
-              if (pl && !resumed.current && resumeAt.current > 5) {
+              if (pl && ready.mode !== "remux" && !resumed.current && resumeAt.current > 5) {
                 pl.currentTime = resumeAt.current;
                 resumed.current = true;
               }
@@ -668,7 +670,9 @@ export function Player(p: Props) {
               void recoverHls([detail?.code, detail?.message].filter(Boolean).join(" "));
             }}
           >
-            <MediaProvider>
+            <MediaProvider mediaProps={ready.mode === "remux" && isManagedMse()
+              ? ({ disableRemotePlayback: true } as VideoHTMLAttributes<HTMLVideoElement>)
+              : undefined}>
               {subs.map((s) => {
                 const src = withSession(subShift ? `${s.url}&shift=${subShift}` : s.url);
                 // Keyed without the session token: a token refresh must not reload every track and lose the choice.

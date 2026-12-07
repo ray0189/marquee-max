@@ -1,0 +1,153 @@
+{
+ "engine": "iphone-live-1",
+ "seeks": [
+  {
+   "time": 600,
+   "ms": 2217
+  },
+  {
+   "time": 3000,
+   "ms": 3114
+  },
+  {
+   "time": 60,
+   "ms": 3314
+  }
+ ],
+ "title": "Top.Gun.Maverick.2022.IMAX.2160p.BluRay.REMUX.HEVC.DTS-HD.MA.TrueHD.7.1.Atmos-FGT",
+ "size": 79932150545,
+ "device": "iPhone \u00b7 Safari",
+ "route": "remux",
+ "openMs": 3993,
+ "video": "hev1.2.4.H153.90",
+ "audio": [
+  {
+   "index": 0,
+   "label": "EN",
+   "lang": "en",
+   "codec": "truehd",
+   "copy": false,
+   "out": "aac",
+   "channels": 8,
+   "outChannels": 2
+  },
+  {
+   "index": 1,
+   "label": "DTS-HD MA 7.1",
+   "lang": "en",
+   "codec": "dts",
+   "copy": false,
+   "out": "aac",
+   "channels": 8,
+   "outChannels": 2
+  },
+  {
+   "index": 2,
+   "label": "DD 5.1",
+   "lang": "en",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 3,
+   "label": "DD 5.1",
+   "lang": "en",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 4,
+   "label": "DD 5.1",
+   "lang": "cs",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 5,
+   "label": "DD 5.1",
+   "lang": "es",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 6,
+   "label": "DD 5.1",
+   "lang": "es",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 7,
+   "label": "DD 5.1",
+   "lang": "fr",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 8,
+   "label": "DD 5.1",
+   "lang": "it",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 9,
+   "label": "DD 5.1",
+   "lang": "hu",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 10,
+   "label": "DD 5.1",
+   "lang": "pl",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  }
+ ],
+ "selectedAudio": 1,
+ "container": "video/x-matroska",
+ "firstFrameMs": 6697,
+ "playedSecondsIn15s": 13.97,
+ "bufferAhead": 4.18,
+ "appendedBytes": 143951283,
+ "quality": {
+  "dropped": 0,
+  "total": 43
+ },
+ "subtitleActive": true,
+ "finalTime": 65.05837547299383,
+ "hw": {
+  "hevc": false,
+  "av1": false,
+  "avc": false
+ },
+ "received": 1796661581.524551
+}

@@ -16,3 +16,7 @@ mme/sdk/node_modules
 web/bench-media
 web/dist
 web/node_modules
+
+# Private local playback benchmark inputs and scratch files
+work/
+tools/bench/live-config.json

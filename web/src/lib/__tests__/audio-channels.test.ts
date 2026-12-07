@@ -66,3 +66,14 @@ describe("multichannel policy", () => {
     expect(await outputChannels(6, "aac")).toBe(2);
   });
 });
+
+
+describe("default audio saves conversion work", () => {
+  it("prefers native passthrough only when language and commentary preference tie", async () => {
+    const { remuxAudioScore } = await import("../audio");
+    const original = { lang: "en", label: "TrueHD 7.1", copy: false };
+    expect(remuxAudioScore({ lang: "en", label: "AC-3", copy: true }, "en")).toBeGreaterThan(remuxAudioScore(original, "en"));
+    expect(remuxAudioScore({ lang: "es", label: "AC-3", copy: true }, "en")).toBeLessThan(remuxAudioScore(original, "en"));
+    expect(remuxAudioScore({ lang: "en", label: "Commentary", copy: true }, "en")).toBeLessThan(remuxAudioScore(original, "en"));
+  });
+});

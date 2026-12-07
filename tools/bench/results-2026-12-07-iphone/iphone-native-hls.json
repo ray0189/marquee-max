@@ -1,0 +1,17 @@
+{
+ "engine": "iphone-native-hls",
+ "seeks": [
+  {
+   "at": 600,
+   "ms": 3821
+  },
+  {
+   "at": 60,
+   "ms": 21714
+  }
+ ],
+ "firstFrameMs": 2013,
+ "duration": 7815,
+ "time": 63.126879702335664,
+ "received": 1796661804.9787588
+}

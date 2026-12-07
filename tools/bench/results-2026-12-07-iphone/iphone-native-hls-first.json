@@ -1,0 +1,7 @@
+{
+ "engine": "iphone-native-hls",
+ "seeks": [],
+ "firstFrameMs": 4531,
+ "error": "Error: 60 s playback timeout",
+ "received": 1796661730.1901639
+}

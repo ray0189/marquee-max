@@ -6,6 +6,7 @@ const web = fileURLToPath(new URL("../../../web/", import.meta.url));
 export default {
   root: here,
   logLevel: "warn",
+  resolve: { alias: { react: web + "node_modules/react", "react-dom": web + "node_modules/react-dom", "@vidstack/react": web + "node_modules/@vidstack/react" } },
   server: { host: "127.0.0.1", port: 5199, strictPort: true, fs: { allow: [here, web] },
-    proxy: { "/media": "http://127.0.0.1:8099", "/result": "http://127.0.0.1:8099" } },
+    proxy: { "/media": "http://127.0.0.1:8099", "/result": "http://127.0.0.1:8099", "/live-config.json": "http://127.0.0.1:8099", "/api": "http://127.0.0.1:8080" } },
 };

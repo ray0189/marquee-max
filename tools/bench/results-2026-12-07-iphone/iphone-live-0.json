@@ -1,0 +1,72 @@
+{
+ "engine": "iphone-live-0",
+ "seeks": [
+  {
+   "time": 600,
+   "ms": 2415
+  },
+  {
+   "time": 3000,
+   "ms": 2425
+  },
+  {
+   "time": 60,
+   "ms": 2309
+  }
+ ],
+ "title": "Top.Gun.Maverick.2022.2160p.IMAX.Dolby.Vision.And.HDR10.ENG.And.ESP.LATINO.TrueHD.Atmos.REMUX.DV.x265.MKV-BEN.THE.MEN",
+ "size": 71141028690,
+ "device": "iPhone \u00b7 Safari",
+ "route": "remux",
+ "openMs": 380,
+ "video": "hev1.2.4.H153.90",
+ "audio": [
+  {
+   "index": 0,
+   "label": "TrueHD 7.1",
+   "lang": "en",
+   "codec": "truehd",
+   "copy": false,
+   "out": "aac",
+   "channels": 8,
+   "outChannels": 2
+  },
+  {
+   "index": 1,
+   "label": "EN",
+   "lang": "en",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  },
+  {
+   "index": 2,
+   "label": "ESP",
+   "lang": "es",
+   "codec": "ac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  }
+ ],
+ "selectedAudio": 1,
+ "container": "video/x-matroska",
+ "firstFrameMs": 683,
+ "bufferAhead": 6.46,
+ "appendedBytes": 168610722,
+ "quality": {
+  "dropped": 0,
+  "total": 57
+ },
+ "subtitleActive": true,
+ "finalTime": 65.28118518800581,
+ "hw": {
+  "hevc": false,
+  "av1": false,
+  "avc": false
+ },
+ "received": 1796661437.3065028
+}

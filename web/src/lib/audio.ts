@@ -19,3 +19,8 @@ export function audioScore(a: { lang: string; label: string }, preferredLang: st
 
 const ISO3: Record<string, string> = { eng: "en", ita: "it", fra: "fr", fre: "fr", deu: "de", ger: "de", spa: "es", por: "pt", rus: "ru", jpn: "ja", kor: "ko", zho: "zh", chi: "zh", ara: "ar", hin: "hi", nld: "nl", dut: "nl", pol: "pl", tur: "tr", swe: "sv" };
 export const langIso3to2 = (l: string) => ISO3[l.toLowerCase()] ?? l.slice(0, 2).toLowerCase();
+
+/** Break equal language/commentary scores in favour of audio the OS can play unchanged. */
+export function remuxAudioScore(a: { lang: string; label: string; copy: boolean }, preferredLang: string): number {
+  return audioScore(a, preferredLang) + (a.copy ? 0.25 : 0);
+}

@@ -1,0 +1,58 @@
+{
+ "engine": "iphone-live-2",
+ "seeks": [],
+ "title": "Top.Gun.Maverick.2022.2160p.WEB-DL.DDP5.1.Atmos.HDR.H.265-EVO[TGx]",
+ "size": 24592120006,
+ "device": "iPhone \u00b7 Safari",
+ "route": "remux",
+ "openMs": 331,
+ "video": "hev1.2.4.H150.B0",
+ "audio": [
+  {
+   "index": 0,
+   "label": "ENG",
+   "lang": "eng",
+   "codec": "eac3",
+   "copy": true,
+   "out": null,
+   "channels": 6,
+   "outChannels": 6
+  }
+ ],
+ "selectedAudio": 0,
+ "container": "video/x-matroska",
+ "error": "Error: Timed out waiting for playback",
+ "state": {
+  "time": 0,
+  "ready": 0,
+  "paused": false,
+  "buffered": [
+   [
+    0,
+    49.152
+   ]
+  ]
+ },
+ "lanes": [
+  {
+   "kind": "video",
+   "rate": 0,
+   "appended": 28,
+   "until": 9.551,
+   "buffered": []
+  },
+  {
+   "kind": "audio",
+   "rate": 85191.08840000001,
+   "appended": 4724356,
+   "until": 50,
+   "buffered": [
+    [
+     0,
+     49.152
+    ]
+   ]
+  }
+ ],
+ "received": 1796661612.3029
+}

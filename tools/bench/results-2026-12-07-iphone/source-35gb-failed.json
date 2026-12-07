@@ -1,0 +1,10 @@
+{
+ "engine": "iphone-live-1",
+ "seeks": [],
+ "title": "Top.Gun.Maverick.2022.IMAX.2160p.UHD.BluRay.x265.10bit.HDR.DTS-HD.MA.TrueHD.7.1.Atmos-SWTYBLZ",
+ "size": 35646682319,
+ "device": "iPhone \u00b7 Safari",
+ "route": "remux",
+ "error": "Error: Error fetching /api/media/[redacted]sMSw0XQ.axbfug.MuJ3I_HbIwXypizeGY6bRbq_65I: 502 Bad Gateway",
+ "received": 1796661438.143887
+}
