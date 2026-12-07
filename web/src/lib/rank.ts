@@ -21,7 +21,9 @@ export function rankForBrowser(items: StreamItem[]): StreamItem[] {
     const dv = device();
     const fits = r.resolution <= dv.maxRes ? 1 : 0; // never above what the screen can show
     const hdrOk = r.hdr.length === 0 || dv.hdr || dv.os === "ios" || dv.os === "mac" ? 1 : 0; // HDR on an SDR screen looks washed out
-    return [it.cached ? 1 : 0, fits, path === "direct" ? 2 : path === "remux" ? 1 : 0, direct ? hdrOk : light, it.score];
+    // Hardware decode where known (MediaCapabilities powerEfficient): software AV1/HEVC costs battery and drops frames.
+    const hw = r.codec === "av1" ? (dv.hw.av1 === false ? 0 : 1) : r.codec === "hevc" ? (dv.hw.hevc === false ? 0 : 1) : 1;
+    return [it.cached ? 1 : 0, fits, path === "direct" ? 2 : path === "remux" ? 1 : 0, direct ? hdrOk : light, hw, it.score];
   };
   return [...items].sort((a, b) => {
     const ka = key(a);

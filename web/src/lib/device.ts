@@ -105,7 +105,14 @@ function detect(): Device {
 }
 
 let cached: Device | null = null;
-export const device = (): Device => (cached ??= detect());
+export const device = (): Device => {
+  if (!cached) {
+    cached = detect();
+    // Learn which decoders are hardware-backed as early as possible (ranking and AV1 on WebKit use it).
+    if (typeof window !== "undefined") setTimeout(() => void probeHardware(), 0);
+  }
+  return cached;
+};
 /** Tests only: forget the detected profile. */
 export const resetDevice = () => void (cached = null);
 

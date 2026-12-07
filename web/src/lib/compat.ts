@@ -21,6 +21,14 @@ export const isWebKit = () => d().webkit;
  *  - "DV" alone = usually profile 5 (streaming sources): no HDR10 base layer. Played as plain HEVC its colours are
  *    wrong (green/purple), so only a device that decodes Dolby Vision itself may play it, and only as-is (direct).
  */
+/** AV1 playable here? WebKit can report AV1 through canPlayType and still refuse to play it without a hardware
+ *  decoder (measured in the iOS Simulator), so on WebKit a "not supported" from MediaCapabilities wins. */
+export function av1Ok(hdr: boolean): boolean {
+  const dv = d();
+  if (!(hdr ? dv.av1hdr : dv.av1)) return false;
+  return !(dv.webkit && dv.hw?.av1 === false);
+}
+
 export type DvRoute = "none" | "native" | "base-layer" | "transcode";
 export function dvRoute(r: Pick<Release, "hdr" | "container">): DvRoute {
   if (!r.hdr.includes("DV")) return "none";
@@ -79,7 +87,7 @@ export function canDirectPlay(r: Release): Verdict {
   if (r.codec === "mpeg4" || r.codec === "vc1") return { ok: false, reason: "Old video codec" };
   if (r.codec === "hevc" && !dv.hevc) return { ok: false, reason: "HEVC unsupported" };
   if (r.codec === "hevc" && r.hdr.length && !dv.hevc10) return { ok: false, reason: "10-bit HEVC (HDR) unsupported" };
-  if (r.codec === "av1" && !(r.hdr.length ? dv.av1hdr : dv.av1)) return { ok: false, reason: "AV1 unsupported" };
+  if (r.codec === "av1" && !av1Ok(r.hdr.length > 0)) return { ok: false, reason: "AV1 unsupported" };
   // Direct play keeps the file's DV signalling, so only a device that decodes Dolby Vision may take it as-is.
   if (dvRoute(r) !== "none" && dvRoute(r) !== "native") return { ok: false, reason: "Dolby Vision" };
 
@@ -103,7 +111,7 @@ export function remuxLikely(r: Release): boolean {
   if (!["mkv", "mp4", "m4v", "mov", "webm", "ts", "m2ts", ""].includes(r.container)) return false;
   if (r.codec === "mpeg4" || r.codec === "vc1") return false;
   if (r.codec === "hevc" && !(r.hdr.length ? dv.hevc10 : dv.hevc)) return false;
-  if (r.codec === "av1" && !(r.hdr.length ? dv.av1hdr : dv.av1)) return false;
+  if (r.codec === "av1" && !av1Ok(r.hdr.length > 0)) return false;
   // The remux copies the HEVC base layer and drops DV signalling: right for hybrids, wrong colours for profile 5.
   if (dvRoute(r) === "transcode") return false;
   // DTS and TrueHD are decoded on the device now (see remux.ts), so they no longer rule the remux out.

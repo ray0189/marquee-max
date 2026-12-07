@@ -72,6 +72,13 @@ describe("HDR and codecs", () => {
     expect(playPath(rel({ container: "mp4", audio: ["eac3"] }))).toBe("direct");
   });
 
+  it("AV1 on WebKit needs MediaCapabilities to agree (canPlayType can claim it and still fail to play)", () => {
+    dev.current = { ...PROFILES.iphone, hw: { av1: false } };
+    expect(playPath(rel({ codec: "av1", container: "mp4", audio: ["aac"] }))).toBe("hls");
+    dev.current = { ...PROFILES.iphone, hw: { av1: true } };
+    expect(playPath(rel({ codec: "av1", container: "mp4", audio: ["aac"] }))).toBe("direct");
+  });
+
   it("WebM is never direct on iOS browsers", () => {
     dev.current = PROFILES.iphone;
     expect(canDirectPlay(rel({ container: "webm", codec: "av1", audio: ["opus"] })).ok).toBe(false);
