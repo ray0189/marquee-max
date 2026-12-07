@@ -544,7 +544,29 @@ async def rewrite_playlist(text: str, origin, base_dir: str, embeds_secret) -> s
             while lines and lines[-1].startswith(_PAIRED):  # drop the tags that described the removed entry
                 lines.pop()
             continue
-        lines.append(r)
+        # Experimental direct TorBox HLS segment delivery.
+        from urllib.parse import urljoin, urlsplit, unquote
+
+        target = urljoin(host + base_dir, r)
+        parsed = urlsplit(target)
+        hostname = parsed.hostname or ""
+        if (
+            parsed.scheme == "https"
+            and parsed.netloc == origin.netloc
+            and hostname.endswith((".tb-cdn.io", ".tb-cdn.st"))
+            and parsed.path.startswith(base_dir)
+            and parsed.path.lower().endswith(".ts")
+            and not parsed.query
+            and not parsed.fragment
+            and not parsed.username
+            and not parsed.password
+            and "%" not in parsed.path
+            and ".." not in parsed.path
+            and await embeds_secret(unquote(target)) is False
+        ):
+            lines.append(target)
+        else:
+            lines.append(r)
     return "\n".join(lines) + "\n"
 
 
