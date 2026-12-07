@@ -1,0 +1,81 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marquee codec probe</title>
+<style>body{font:13px -apple-system,system-ui,sans-serif;margin:12px;background:#111;color:#eee}td,th{padding:3px 6px;border-bottom:1px solid #333;text-align:left}.ok{color:#7d7}.no{color:#e77}.mid{color:#eb5}video{width:320px;background:#000}#st{font-size:16px;margin:8px 0}</style>
+</head><body>
+<div id="st">Running…</div>
+<video id="v" muted playsinline crossorigin="anonymous"></video>
+<table id="t"><thead><tr><th>clip</th><th>canPlayType</th><th>MSE</th><th>MC supported/smooth/powerEff</th><th>native play</th><th>first frame ms</th><th>dropped/total</th><th>audio bytes</th><th>size</th></tr></thead><tbody></tbody></table>
+<pre id="caps"></pre>
+<script>
+// Same codec strings the player probes (web/src/lib/device.ts), plus the real test clips.
+const CLIPS = [
+  { f: "h264_aac.mp4", c: 'video/mp4; codecs="avc1.640028, mp4a.40.2"', w: 1920, h: 1080, br: 5e6 },
+  { f: "hevc10_hdr10_eac3_51.mp4", c: 'video/mp4; codecs="hvc1.2.4.L120.B0, ec-3"', w: 1920, h: 1080, br: 4e6, hdr: true },
+  { f: "hevc10_hdr10_2160.mp4", c: 'video/mp4; codecs="hvc1.2.4.L153.B0, mp4a.40.2"', w: 3840, h: 2160, br: 25e6, hdr: true },
+  { f: "av1_10bit.mp4", c: 'video/mp4; codecs="av01.0.08M.10, mp4a.40.2"', w: 1920, h: 1080, br: 5e6 },
+  { f: "vp9_opus.webm", c: 'video/webm; codecs="vp09.00.40.08, opus"', w: 1920, h: 1080, br: 2e6 },
+  { f: "h264_ac3_51.mkv", c: 'video/x-matroska; codecs="avc1.640028, ac-3"', w: 1920, h: 1080, br: 5e6 },
+  { f: "h264_dts_51.mkv", c: 'video/x-matroska; codecs="avc1.640028, dtsc"', w: 1920, h: 1080, br: 5e6 },
+  { f: "hevc10_truehd_71.mkv", c: 'video/x-matroska; codecs="hvc1.2.4.L120.B0, mlpa"', w: 1920, h: 1080, br: 4e6 },
+];
+const PROBES = {
+  "avc": 'video/mp4; codecs="avc1.640028"', "hevc Main": 'video/mp4; codecs="hvc1.1.6.L120.90"', "hevc Main10": 'video/mp4; codecs="hvc1.2.4.L153.B0"',
+  "av1 8bit": 'video/mp4; codecs="av01.0.08M.08"', "av1 10bit": 'video/mp4; codecs="av01.0.13M.10"', "DV p5": 'video/mp4; codecs="dvh1.05.06"', "DV p8": 'video/mp4; codecs="dvh1.08.06"',
+  "vp9": 'video/webm; codecs="vp09.00.40.08"', "aac": 'audio/mp4; codecs="mp4a.40.2"', "ac-3": 'audio/mp4; codecs="ac-3"', "e-ac-3": 'audio/mp4; codecs="ec-3"',
+  "opus/mp4": 'audio/mp4; codecs="opus"', "flac/mp4": 'audio/mp4; codecs="flac"', "dts": 'audio/mp4; codecs="dtsc"', "truehd": 'audio/mp4; codecs="mlpa"',
+  "hls": "application/vnd.apple.mpegurl",
+};
+const MS = window.ManagedMediaSource || window.MediaSource;
+const v = document.getElementById("v");
+const yn = (b) => (b ? "✓" : "✗");
+const cls = (b) => (b ? "ok" : "no");
+async function mc(c) {
+  if (!navigator.mediaCapabilities) return null;
+  const [mime, codecs] = c.c.split(";");
+  const vc = (codecs.match(/"([^,"]+)/) || [])[1];
+  try {
+    const r = await navigator.mediaCapabilities.decodingInfo({ type: "media-source", video: { contentType: `${mime.replace("x-matroska", "mp4")}; codecs="${vc}"`, width: c.w, height: c.h, bitrate: c.br, framerate: 24, ...(c.hdr ? { transferFunction: "pq", colorGamut: "rec2020", hdrMetadataType: "smpteSt2086" } : {}) } });
+    return r;
+  } catch (e) { return { error: String(e) }; }
+}
+function play(c) {
+  return new Promise((resolve) => {
+    const t0 = performance.now(); let first = null, done = false;
+    const finish = (extra) => { if (done) return; done = true; const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
+      resolve({ first, dropped: q.droppedVideoFrames, total: q.totalVideoFrames, audioBytes: v.webkitAudioDecodedByteCount ?? (v.mozHasAudio === undefined ? null : v.mozHasAudio ? "has" : 0), size: `${v.videoWidth}x${v.videoHeight}`, ...extra }); v.pause(); v.removeAttribute("src"); v.load(); };
+    v.onerror = () => finish({ error: v.error ? `${v.error.code} ${v.error.message || ""}` : "error" });
+    const onFrame = () => { if (first === null) first = Math.round(performance.now() - t0); };
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(onFrame); else v.onplaying = onFrame;
+    v.muted = false; v.volume = 0.01;
+    v.src = "media/" + c.f + "?t=" + Date.now();
+    v.play().catch(() => { v.muted = true; v.play().catch((e) => finish({ error: "play() " + e.name })); });
+    setTimeout(() => finish(first === null ? { error: "no frame in 6s" } : {}), 6000);
+  });
+}
+(async () => {
+  const caps = {}; const d = document.createElement("video");
+  for (const [k, t] of Object.entries(PROBES)) caps[k] = { canPlay: d.canPlayType(t) || "", mse: !!(MS && MS.isTypeSupported(t)) };
+  const env = { ua: navigator.userAgent, managedMSE: !!window.ManagedMediaSource, mse: !!window.MediaSource, hdrScreen: matchMedia("(dynamic-range: high)").matches,
+    dpr: devicePixelRatio, screen: `${screen.width}x${screen.height}`, touch: navigator.maxTouchPoints, audioEncoder: typeof AudioEncoder, rvfc: !!HTMLVideoElement.prototype.requestVideoFrameCallback,
+    pip: !!document.pictureInPictureEnabled || "webkitSupportsPresentationMode" in HTMLVideoElement.prototype, airplay: !!window.WebKitPlaybackTargetAvailabilityEvent, remotePlayback: "remote" in HTMLMediaElement.prototype, cores: navigator.hardwareConcurrency, mem: navigator.deviceMemory ?? null };
+  if (typeof AudioEncoder !== "undefined") for (const ch of [2, 6, 8]) { try { env[`aacEnc${ch}ch`] = (await AudioEncoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: ch, bitrate: 384000 })).supported; } catch (e) { env[`aacEnc${ch}ch`] = String(e.name); } }
+  document.getElementById("caps").textContent = JSON.stringify({ env, caps }, null, 1);
+  const rows = [];
+  const tb = document.querySelector("tbody");
+  for (const c of CLIPS) {
+    document.getElementById("st").textContent = "Testing " + c.f;
+    const can = d.canPlayType(c.c) || d.canPlayType(c.c.split(";")[0]);
+    const mse = !!(MS && MS.isTypeSupported(c.c.replace("x-matroska", "mp4")));
+    const m = await mc(c);
+    const p = await play(c);
+    rows.push({ clip: c.f, canPlay: can, mse, mc: m && { supported: m.supported, smooth: m.smooth, powerEfficient: m.powerEfficient, error: m.error }, play: p });
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${c.f}</td><td>${can || "—"}</td><td class=${cls(mse)}>${yn(mse)}</td><td>${m ? (m.error ? m.error : `${yn(m.supported)}/${yn(m.smooth)}/${yn(m.powerEfficient)}`) : "n/a"}</td><td class=${cls(!p.error)}>${p.error ? p.error : "plays"}</td><td>${p.first ?? "—"}</td><td>${p.dropped ?? "?"}/${p.total ?? "?"}</td><td>${p.audioBytes ?? "?"}</td><td>${p.size}</td>`;
+    tb.appendChild(tr);
+  }
+  const engine = new URLSearchParams(location.search).get("engine") || "unknown";
+  await fetch("/result", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ engine, env, caps, rows }) }).catch(() => {});
+  document.getElementById("st").textContent = "Done (" + engine + ")";
+})();
+</script></body></html>

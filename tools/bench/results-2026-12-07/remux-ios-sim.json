@@ -1,0 +1,123 @@
+{
+ "engine": "remux-ios-sim",
+ "device": {
+  "label": "iPhone \u00b7 Safari",
+  "kind": "phone",
+  "webkit": true,
+  "hevc10": true,
+  "dv": true,
+  "av1": true,
+  "audio": {
+   "aac": true,
+   "ac3": true,
+   "eac3": true,
+   "opus": false,
+   "flac": true,
+   "mp3": true
+  },
+  "hw": {
+   "hevc": false,
+   "av1": false,
+   "avc": false
+  }
+ },
+ "rows": [
+  {
+   "clip": "h264_ac3_51.mkv",
+   "openMs": 173,
+   "container": "video/x-matroska",
+   "video": "avc1.640028",
+   "audio": [
+    {
+     "codec": "ac3",
+     "copy": true,
+     "out": null,
+     "ch": 6,
+     "outCh": 6
+    }
+   ],
+   "hidden": [],
+   "firstFrameMs": 533,
+   "seekMs": 1081,
+   "dropped": 0,
+   "total": 227,
+   "audioDecodedBytes": null,
+   "size": "1920x1080",
+   "t": 7.7,
+   "heapMB": 0
+  },
+  {
+   "clip": "hevc10_hdr10_eac3_51.mp4",
+   "openMs": 304,
+   "container": "video/mp4",
+   "video": "hev1.2.4.L120.90",
+   "audio": [
+    {
+     "codec": "eac3",
+     "copy": true,
+     "out": null,
+     "ch": 6,
+     "outCh": 6
+    }
+   ],
+   "hidden": [],
+   "firstFrameMs": 886,
+   "seekMs": 472,
+   "dropped": 0,
+   "total": 234,
+   "audioDecodedBytes": null,
+   "size": "1920x1080",
+   "t": 7.7,
+   "heapMB": 0
+  },
+  {
+   "clip": "h264_dts_51.mkv",
+   "openMs": 130,
+   "container": "video/x-matroska",
+   "video": "avc1.640028",
+   "audio": [
+    {
+     "codec": "dts",
+     "copy": false,
+     "out": "aac",
+     "ch": 6,
+     "outCh": 2
+    }
+   ],
+   "hidden": [],
+   "firstFrameMs": 1615,
+   "seekMs": 1116,
+   "dropped": 0,
+   "total": 227,
+   "audioDecodedBytes": null,
+   "size": "1920x1080",
+   "t": 7.7,
+   "heapMB": 0
+  },
+  {
+   "clip": "hevc10_truehd_71.mkv",
+   "openMs": 107,
+   "container": "video/x-matroska",
+   "video": "hev1.2.4.L120.90",
+   "audio": [
+    {
+     "codec": "truehd",
+     "copy": false,
+     "out": "aac",
+     "ch": 6,
+     "outCh": 2
+    }
+   ],
+   "hidden": [],
+   "firstFrameMs": 488,
+   "seekMs": 453,
+   "dropped": 0,
+   "total": 229,
+   "audioDecodedBytes": null,
+   "size": "1920x1080",
+   "t": 7.7,
+   "heapMB": 0
+  }
+ ],
+ "received": 1796659557.177546
+}

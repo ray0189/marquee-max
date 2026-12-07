@@ -1,0 +1,227 @@
+{
+ "engine": "chromium-pane",
+ "env": {
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/18.35363.2 Chrome/156.0.8078.129 Safari/537.36",
+  "managedMSE": false,
+  "mse": true,
+  "hdrScreen": true,
+  "dpr": 2,
+  "screen": "1680x1050",
+  "touch": 0,
+  "audioEncoder": "function",
+  "rvfc": true,
+  "pip": false,
+  "airplay": false,
+  "remotePlayback": true,
+  "cores": 8,
+  "mem": 8,
+  "aacEnc2ch": true,
+  "aacEnc6ch": true,
+  "aacEnc8ch": false
+ },
+ "caps": {
+  "avc": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "hevc Main": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "hevc Main10": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "av1 8bit": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "av1 10bit": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "DV p5": {
+   "canPlay": "",
+   "mse": false
+  },
+  "DV p8": {
+   "canPlay": "",
+   "mse": false
+  },
+  "vp9": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "aac": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "ac-3": {
+   "canPlay": "",
+   "mse": false
+  },
+  "e-ac-3": {
+   "canPlay": "",
+   "mse": false
+  },
+  "opus/mp4": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "flac/mp4": {
+   "canPlay": "probably",
+   "mse": true
+  },
+  "dts": {
+   "canPlay": "",
+   "mse": false
+  },
+  "truehd": {
+   "canPlay": "",
+   "mse": false
+  },
+  "hls": {
+   "canPlay": "maybe",
+   "mse": false
+  }
+ },
+ "rows": [
+  {
+   "clip": "h264_aac.mp4",
+   "canPlay": "probably",
+   "mse": true,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": true
+   },
+   "play": {
+    "first": 246,
+    "dropped": 0,
+    "total": 140,
+    "audioBytes": 118657,
+    "size": "1920x1080"
+   }
+  },
+  {
+   "clip": "hevc10_hdr10_eac3_51.mp4",
+   "canPlay": "maybe",
+   "mse": false,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": true
+   },
+   "play": {
+    "first": 80,
+    "dropped": 0,
+    "total": 147,
+    "audioBytes": 0,
+    "size": "1920x1080"
+   }
+  },
+  {
+   "clip": "hevc10_hdr10_2160.mp4",
+   "canPlay": "probably",
+   "mse": true,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": true
+   },
+   "play": {
+    "first": 957,
+    "dropped": 20,
+    "total": 142,
+    "audioBytes": 52309,
+    "size": "3840x2160"
+   }
+  },
+  {
+   "clip": "av1_10bit.mp4",
+   "canPlay": "probably",
+   "mse": true,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": false
+   },
+   "play": {
+    "first": 951,
+    "dropped": 21,
+    "total": 143,
+    "audioBytes": 52309,
+    "size": "1920x1080"
+   }
+  },
+  {
+   "clip": "vp9_opus.webm",
+   "canPlay": "probably",
+   "mse": true,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": true
+   },
+   "play": {
+    "first": 909,
+    "dropped": 20,
+    "total": 143,
+    "audioBytes": 61916,
+    "size": "1920x1080"
+   }
+  },
+  {
+   "clip": "h264_ac3_51.mkv",
+   "canPlay": "maybe",
+   "mse": false,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": true
+   },
+   "play": {
+    "first": 937,
+    "dropped": 22,
+    "total": 145,
+    "audioBytes": 0,
+    "size": "1920x1080"
+   }
+  },
+  {
+   "clip": "h264_dts_51.mkv",
+   "canPlay": "maybe",
+   "mse": false,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": true
+   },
+   "play": {
+    "first": 941,
+    "dropped": 22,
+    "total": 145,
+    "audioBytes": 0,
+    "size": "1920x1080"
+   }
+  },
+  {
+   "clip": "hevc10_truehd_71.mkv",
+   "canPlay": "maybe",
+   "mse": false,
+   "mc": {
+    "supported": true,
+    "smooth": true,
+    "powerEfficient": true
+   },
+   "play": {
+    "first": 995,
+    "dropped": 22,
+    "total": 147,
+    "audioBytes": 0,
+    "size": "1920x1080"
+   }
+  }
+ ],
+ "received": 1796659223.780714
+}
