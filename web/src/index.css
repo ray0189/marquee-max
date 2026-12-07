@@ -1,0 +1,229 @@
+@import "@fontsource-variable/inter";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --nav-h: 64px;
+  --tab-h: 62px;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background: #0a0a0c;
+}
+body {
+  @apply font-sans text-bone antialiased;
+  font-feature-settings: "cv11", "ss01";
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+::selection {
+  background: rgba(155, 140, 255, 0.4);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2c2c33 transparent;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@layer components {
+  .glass {
+    @apply bg-ink-900/70 backdrop-blur-xl border border-white/[0.07];
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition duration-200 active:scale-[.97] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70;
+  }
+  .btn-primary {
+    @apply btn bg-white text-black hover:bg-white/85;
+  }
+  .btn-ghost {
+    @apply btn bg-white/[0.12] text-bone hover:bg-white/20 backdrop-blur-md;
+  }
+  .btn-quiet {
+    @apply btn bg-transparent text-bone-dim hover:text-bone hover:bg-white/5;
+  }
+  .chip {
+    @apply inline-flex items-center rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-bone-dim;
+  }
+  .chip-amber {
+    @apply border-amber/40 bg-amber/10 text-amber;
+  }
+  .input {
+    @apply w-full rounded-xl border border-white/10 bg-ink-800 px-4 py-2.5 text-sm text-bone placeholder:text-bone-mute outline-none transition focus:border-white/40 focus:ring-2 focus:ring-white/10;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-bone-mute;
+  }
+  .card {
+    @apply rounded-2xl border border-white/[0.07] bg-ink-900/80 p-5;
+  }
+  .skeleton {
+    @apply relative overflow-hidden bg-ink-800 before:absolute before:inset-0 before:-translate-x-full before:animate-shimmer before:bg-gradient-to-r before:from-transparent before:via-white/[0.06] before:to-transparent;
+  }
+}
+
+
+/* Vidstack theme: clean white controls, large touch targets on phones */
+.player {
+  --media-brand: #ffffff;
+  --media-focus-ring-color: #ffffff;
+  --video-brand: #ffffff;
+  --video-border-radius: 0px;
+  --video-controls-color: #f4f4f6;
+  --video-slider-fill-bg: #ffffff;
+  --video-time-slider-track-height: 5px;
+}
+@media (min-width: 640px) {
+  .player { --video-border-radius: 20px; }
+}
+[data-media-player] {
+  border-radius: inherit;
+}
+@media (pointer: coarse) {
+  .player { --video-button-size: 44px; --video-menu-button-size: 40px; }
+}
+.safe-b { padding-bottom: env(safe-area-inset-bottom); }
+.safe-t { padding-top: env(safe-area-inset-top); }
+.snap-row { scroll-snap-type: x proximity; }
+
+@keyframes kenburns {
+  from { transform: scale(1.0); }
+  to { transform: scale(1.07); }
+}
+.animate-kenburns { animation: kenburns 14s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-kenburns, .animate-rise, .animate-fade, .animate-page, .animate-pop { animation: none !important; }
+}
+
+/* Phones and tablets: live blur behind translucent bars/panels is the main cause of janky scrolling and
+   laggy player controls on mobile GPUs. The translucent backgrounds stay; only the blur goes. */
+@media (pointer: coarse) {
+  *, *::before, *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .animate-kenburns { animation: none !important; }
+  /* Without the blur, a translucent sheet lets the player's controls and titles show through it. */
+  .sheet { background-color: #0a0a0c !important; }
+}
+/* Rows below the fold skip layout and paint until they're scrolled near. */
+.row-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
+/* Player volume slider: thin track filled up to the current volume, small white thumb. */
+input.volume {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, #f4f4f6 var(--vol), rgba(255, 255, 255, 0.25) var(--vol));
+}
+/* Boostable: a tick marks 100%; the fill past it (the boost) is amber. */
+input.volume.boostable {
+  background:
+    linear-gradient(to right, transparent calc(50% - 1px), rgba(255, 255, 255, 0.9) calc(50% - 1px), rgba(255, 255, 255, 0.9) calc(50% + 1px), transparent calc(50% + 1px)),
+    linear-gradient(to right, #f4f4f6 min(var(--vol), 50%), #b9aeff min(var(--vol), 50%), #b9aeff var(--vol), rgba(255, 255, 255, 0.25) var(--vol));
+}
+input.volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #fff;
+}
+input.volume::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: #fff;
+}
+
+/* Images fade in once decoded instead of popping in (main.tsx marks them loaded). */
+img[data-fade] {
+  opacity: 0;
+  transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+img[data-fade][data-loaded] {
+  opacity: 1;
+}
+
+/* Rows ease in as they scroll into view, on the compositor; browsers without scroll-driven animations
+   (and people who turn motion off) just see the row. */
+@keyframes row-reveal {
+  from { opacity: 0; translate: 0 28px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .row-reveal {
+      animation: row-reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 40%;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  img[data-fade] { opacity: 1; transition: none; }
+}
+
+/* Poster hover effects only where there's a real pointer: on phones a tap used to leave a poster enlarged with
+   its play button showing. Keyboard focus and the press feedback work everywhere. */
+.poster-frame {
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.poster-shade,
+.poster-play {
+  opacity: 0;
+  transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1), transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.poster-play {
+  transform: translate(-50%, 8px);
+}
+@media (hover: hover) {
+  .poster:hover .poster-frame {
+    transform: scale(1.035);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 14px 40px -10px rgba(0, 0, 0, 0.9);
+  }
+  .poster:hover .poster-shade,
+  .poster:hover .poster-play {
+    opacity: 1;
+  }
+  .poster:hover .poster-play {
+    transform: translate(-50%, 0);
+  }
+}
+.poster:focus-visible .poster-frame {
+  box-shadow: 0 0 0 2px #9b8cff, 0 14px 40px -10px rgba(0, 0, 0, 0.9);
+}
+.poster:focus-visible .poster-shade {
+  opacity: 1;
+}
+.poster:active .poster-frame {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .poster-frame, .poster-shade, .poster-play { transition: none; }
+}
+
+
+/* Heights that stay put on phones whose address bar slides in and out: vh first for older browsers, then the
+   small/dynamic viewport units that don't jump while scrolling. */
+.hero-h { height: 74vh; height: 74svh; }
+@media (min-width: 768px) {
+  .hero-h { height: 84vh; height: 84svh; }
+}
+.min-h-screen-d { min-height: 100vh; min-height: 100dvh; }

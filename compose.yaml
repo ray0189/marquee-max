@@ -1,0 +1,199 @@
+name: marquee
+
+# Bounded container logs (Docker's default json-file driver grows without limit on a small VPS disk).
+# Memory caps (mem_limit) are guard rails sized for a 2 GB VPS: they stop one runaway container (a huge library
+# sync, a Meilisearch re-index) from taking the whole machine down, they are not reservations, and each can be
+# raised in .env (e.g. API_MEM_LIMIT=1g). They are estimates, not measurements; check real use in the admin
+# Monitor tab or with `docker stats`, and raise any limit a container keeps getting close to.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-api: &api
+  build: ./api
+  env_file:
+    - path: .env
+      required: false
+  volumes: [appdata:/data]
+  environment:
+    DATABASE_URL: postgresql+asyncpg://marquee:${POSTGRES_PASSWORD:-marquee}@postgres:5432/marquee
+    REDIS_URL: redis://redis:6379/0
+    MEILI_URL: http://meili:7700
+    MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-marquee-internal-meili-key}
+    PUBLIC_WATCH_URL: ${PUBLIC_WATCH_URL:-http://localhost:8080}
+    WEB_CONCURRENCY: ${API_WORKERS:-2}
+  networks: [edge, backend]
+  logging: *logging
+  restart: unless-stopped
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+      args:
+        APP_NAME: ${APP_NAME:-Marquee}
+    environment:
+      WATCH_HOST: ${WATCH_HOST:-localhost}
+      ADMIN_HOST: ${ADMIN_HOST:-admin.localhost}
+      CSP_HEADER: ${CSP_HEADER:-Content-Security-Policy}
+    ports:
+      - "${HTTP_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:80"
+      # The admin panel listens on this machine only by default. To reach it from your LAN, set
+      # ADMIN_BIND=0.0.0.0 in .env (never forward it on a router); or use ADMIN_HOST behind Cloudflare Access,
+      # or an SSH tunnel:  ssh -L 8081:localhost:8081 you@server
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8081}:8081"
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: ${WEB_MEM_LIMIT:-128m}
+    networks: [edge]
+    logging: *logging
+    restart: unless-stopped
+
+  api:
+    <<: *api
+    mem_limit: ${API_MEM_LIMIT:-640m}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health').status==200 else 1)"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 15s
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      meili: { condition: service_started }
+
+  worker:
+    <<: *api
+    command: ["python", "-m", "app.worker"]
+    mem_limit: ${WORKER_MEM_LIMIT:-384m}
+    depends_on:
+      api: { condition: service_healthy }
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: marquee
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-marquee}
+      POSTGRES_DB: marquee
+    volumes: [pgdata:/var/lib/postgresql/data]
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    networks: [backend]
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marquee"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # Cap memory; only keys with an expiry (caches) may be evicted, never the library index or settings.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    volumes: [redisdata:/data]
+    # maxmemory 256mb plus headroom for the AOF rewrite fork.
+    mem_limit: ${REDIS_MEM_LIMIT:-448m}
+    networks: [backend]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  meili:
+    image: getmeili/meilisearch:v1.10
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-marquee-internal-meili-key}
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+      # Indexing (the daily catalogue refresh) is Meilisearch's only heavy moment. Bound its RAM and give it one
+      # thread so searches and the API stay responsive on 1 vCPU; raise both on a bigger server.
+      MEILI_MAX_INDEXING_MEMORY: ${MEILI_MAX_INDEXING_MEMORY:-201326592}  # bytes (192 MiB)
+      MEILI_MAX_INDEXING_THREADS: ${MEILI_MAX_INDEXING_THREADS:-1}
+    volumes: [meilidata:/meili_data]
+    mem_limit: ${MEILI_MEM_LIMIT:-512m}
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
+
+  # Nightly backup into ./backups (next to this file): a database dump plus the session secret, which encrypts
+  # the stored keys and signs every invite link. Keeps 14 days. Point Duplicati (or any backup tool) at that folder.
+  backup:
+    image: postgres:16-alpine
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-marquee}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+      - appdata:/data:ro
+    mem_limit: ${BACKUP_MEM_LIMIT:-256m}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -o pipefail
+        # Never exits on a failure (that caused restart loops): logs what's wrong and tries again later.
+        until pg_isready -h postgres -U marquee -q; do sleep 5; done
+        # The api container creates the session secret on its first start. Wait for it (bounded), since a
+        # dump without its secret can't be restored with working keys and links.
+        n=0
+        until [ -s /data/session_secret ]; do
+          n=$$((n + 1))
+          if [ $$n -eq 60 ]; then
+            echo "ERROR: /data/session_secret still missing after 5 minutes. The api container creates it on" \
+                 "first start; check 'docker compose logs api'. Still waiting; no backup until it exists."
+          fi
+          sleep 5
+        done
+        while true; do
+          d=$$(date +%F)
+          if [ ! -s /data/session_secret ]; then
+            echo "ERROR: /data/session_secret is missing; skipping this backup (retrying in 10 minutes)."
+            sleep 600; continue
+          fi
+          if pg_dump -h postgres -U marquee marquee | gzip > /backups/marquee-$$d.sql.gz.tmp; then
+            mv /backups/marquee-$$d.sql.gz.tmp /backups/marquee-$$d.sql.gz
+            cp /data/session_secret /backups/session_secret
+            chmod 600 /backups/session_secret /backups/marquee-$$d.sql.gz
+            find /backups -name 'marquee-*.sql.gz' -mtime +14 -delete
+            echo "backup written: marquee-$$d.sql.gz (+ session_secret)"
+            sleep 86400
+          else
+            rm -f /backups/marquee-$$d.sql.gz.tmp
+            echo "ERROR: database dump failed (see above); retrying in 10 minutes."
+            sleep 600
+          fi
+        done
+    depends_on:
+      postgres: { condition: service_healthy }
+      api: { condition: service_healthy }  # the api creates /data/session_secret on first start
+    networks: [backend]
+    logging: *logging
+    restart: unless-stopped
+
+  # docker compose --profile tunnel up -d   (needs CLOUDFLARE_TUNNEL_TOKEN in .env)
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.1
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [web]
+    mem_limit: ${CLOUDFLARED_MEM_LIMIT:-128m}
+    networks: [edge]
+    logging: *logging
+    restart: unless-stopped
+
+networks:
+  # web, api, worker and cloudflared. The data services are not on it.
+  edge: {}
+  # postgres, redis, meili, backup: no route to the internet and unreachable from web/cloudflared.
+  backend:
+    internal: true
+
+volumes:
+  appdata:
+  pgdata:
+  redisdata:
+  meilidata:

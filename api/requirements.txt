@@ -1,0 +1,15 @@
+fastapi==0.162.2
+uvicorn[standard]==0.54.0
+httpx[http2]==0.28.1
+redis==8.1.0
+sqlalchemy[asyncio]==2.1.8
+asyncpg==0.32.0
+aiosqlite==0.22.1
+pydantic==2.14.3
+pydantic-settings==2.16.2
+itsdangerous==2.2.0
+cryptography==50.0.2
+pyjwt[crypto]==2.15.1
+# opentelemetry-api 1.46.0 (pulled in by fastapi) made every FastAPI 0.162 request raise TypeError;
+# 1.46.1 works again (full test suite passes). Exclude only the broken release.
+opentelemetry-api!=1.46.0

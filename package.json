@@ -1,0 +1,10 @@
+{
+  "name": "marquee-max",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix web run build",
+    "test": "npm --prefix web test -- --maxWorkers=2 --minWorkers=1",
+    "dev": "npm --prefix web run dev -- --host 0.0.0.0"
+  }
+}

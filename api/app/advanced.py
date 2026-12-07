@@ -1,0 +1,97 @@
+"""Advanced, admin-configurable runtime settings (server-side: providers, worker and admin).
+
+Stored as one JSON document under the settings key "advanced". Every field has a safe default, so a database
+without the key behaves exactly like before. Validation is server-side (pydantic). `RESTART_REQUIRED` lists the
+fields that only take effect after the API/worker restart; everything else applies within ~20 s (settings cache).
+"""
+
+from pydantic import BaseModel, Field
+
+from . import settings_store as store
+
+class Runtime(BaseModel):
+    api_concurrency: int = Field(16, ge=1, le=128)  # outbound provider/indexer requests in flight per process
+    worker_concurrency: int = Field(2, ge=1, le=16)
+    library_sync_minutes: int = Field(5, ge=2, le=1440)  # worker: provider library re-index interval
+    search_ingest_hours: int = Field(24, ge=6, le=168)  # worker: TMDB -> Meilisearch catalogue refresh interval
+
+
+class Advanced(BaseModel):
+    # Server settings only. Next also had a "playback" section (engine, auto-switching, transcode preference...)
+    # that the unified player doesn't read: removed (ADR 001). A stored value from Next is ignored on read.
+    runtime: Runtime = Runtime()
+
+
+RESTART_REQUIRED = {"runtime.worker_concurrency"}
+KEY = "advanced"
+
+
+async def get() -> Advanced:
+    raw = await store.get(KEY)
+    try:
+        return Advanced(**(raw or {}))
+    except Exception:  # noqa: BLE001  (a stored value from a newer/older version: fall back to defaults)
+        return Advanced()
+
+
+async def put(value: Advanced) -> None:
+    await store.put(KEY, value.model_dump())
+
+
+async def reset() -> Advanced:
+    await store.remove(KEY)
+    return Advanced()
+
+
+SECTIONS = {"runtime": Runtime}
+
+# Labels and tooltips for the admin panel. Ranges, defaults and choices come from the pydantic models themselves
+# (see field_metadata), so the client mirrors the server's validation without a second copy of the numbers.
+META: dict[str, tuple[str, str]] = {
+    "runtime.api_concurrency": ("API request concurrency", "Outbound provider and indexer requests in flight per API process. Lower is gentler on a 1 vCPU server."),
+    "runtime.worker_concurrency": ("Background worker concurrency", "Parallel jobs in the background worker (catalogue ingest). Read when the worker starts."),
+    "runtime.library_sync_minutes": ("Library sync interval", "How often the worker re-reads the provider library, in minutes."),
+    "runtime.search_ingest_hours": ("Search catalogue refresh", "How often the worker refreshes the local search index from TMDB, in hours."),
+}
+
+UNITS = {"runtime.library_sync_minutes": "min", "runtime.search_ingest_hours": "h"}
+
+
+def field_metadata() -> dict:
+    """Per-field label, help, type, default, choices and range, derived from the models (single source of truth)."""
+    out: dict = {}
+    for section, model in SECTIONS.items():
+        props = model.model_json_schema().get("properties", {})
+        fields = []
+        for name, info in model.model_fields.items():
+            path = f"{section}.{name}"
+            p = props.get(name, {})
+            label, help_ = META.get(path, (name.replace("_", " ").capitalize(), ""))
+            f = {
+                "key": name, "path": path, "label": label, "help": help_, "default": info.default,
+                "type": {"boolean": "bool", "integer": "int", "number": "float", "string": "str"}.get(p.get("type", ""), "str"),
+                "restart_required": path in RESTART_REQUIRED, "unit": UNITS.get(path, ""),
+            }
+            if "enum" in p:
+                f["type"], f["choices"] = "choice", p["enum"]
+            for k_json, k_out in (("minimum", "min"), ("maximum", "max"), ("maxLength", "max_length")):
+                if k_json in p:
+                    f[k_out] = p[k_json]
+            fields.append(f)
+        out[section] = fields
+    return out
+
+
+def changed_paths(old: Advanced, new: Advanced) -> list[str]:
+    a, b = old.model_dump(), new.model_dump()
+    return sorted(f"{s}.{k}" for s in b for k in b[s] if a.get(s, {}).get(k) != b[s][k])
+
+
+async def reset_section(section: str) -> Advanced:
+    cur = await get()
+    if section == "runtime":
+        cur.runtime = Runtime()
+    else:
+        raise KeyError(section)
+    await put(cur)
+    return cur
