@@ -36,12 +36,13 @@ async def open_upstream(method: str, url: str, headers: dict, timeout: httpx.Tim
 
 
 def passthrough_headers(up: httpx.Response) -> dict[str, str]:
-    out = {k: v for k, v in up.headers.items() if k.lower() in _PASS}
+    # Canonical lowercase keys: Starlette lowercases on output, so mixed case here would emit duplicates.
+    out = {k.lower(): v for k, v in up.headers.items() if k.lower() in _PASS}
     # Only advertise seeking when upstream really serves ranges (206, or said so): otherwise a seek returns a full
     # 200 body from byte 0 and players stall.
     if up.status_code == 206:
-        out.setdefault("Accept-Ranges", "bytes")
-    out["Cache-Control"] = "private, max-age=3600"
+        out.setdefault("accept-ranges", "bytes")
+    out["cache-control"] = "private, max-age=3600"
     return out
 
 

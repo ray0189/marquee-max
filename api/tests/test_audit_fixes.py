@@ -81,8 +81,11 @@ def _resp(status, headers, url="https://cdn.example.com/f/Film.2160p.mkv"):
 
 
 def test_accept_ranges_only_when_upstream_serves_ranges():
-    assert relay.passthrough_headers(_resp(206, {"content-range": "bytes 0-1/2"}))["Accept-Ranges"] == "bytes"
-    assert "Accept-Ranges" not in relay.passthrough_headers(_resp(200, {}))
+    assert relay.passthrough_headers(_resp(206, {"content-range": "bytes 0-1/2"}))["accept-ranges"] == "bytes"
+    assert "accept-ranges" not in relay.passthrough_headers(_resp(200, {}))
+    # Upstream already sends it: exactly one header, never "bytes, bytes".
+    h = relay.passthrough_headers(_resp(206, {"accept-ranges": "bytes", "content-range": "bytes 0-1/2"}))
+    assert [k for k in h if k.lower() == "accept-ranges"] == ["accept-ranges"]
 
 
 def test_relay_content_type_matches_direct_play_for_generic_cdn_types():
