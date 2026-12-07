@@ -17,7 +17,7 @@ jobs:
       - name: Entrypoint is executable and starts with a clean shebang
         run: |
           git ls-files -s api/docker-entrypoint.sh | grep -q '^100755' || { echo "api/docker-entrypoint.sh is not executable in git"; exit 1; }
-          [ "$(head -c 10 api/docker-entrypoint.sh | od -An -c | tr -d ' ')" = '#!/bin/sh\n' ] || { echo "bad shebang line"; exit 1; }
+          python -c 'from pathlib import Path; import sys; sys.exit(0 if Path("api/docker-entrypoint.sh").read_bytes().startswith(b"#!/bin/sh\n") else "bad shebang: expected LF-only #!/bin/sh")'
 
   # A fresh clone on Windows (core.autocrlf=true) must still give LF where it matters.
   windows-checkout:
