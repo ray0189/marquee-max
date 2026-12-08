@@ -1,6 +1,17 @@
 # Marquee Max
 
-A standalone combined version of the three supplied Marquee apps. Run commands from this folder; the original versions remain untouched.
+The active Marquee project. The `main` branch is the preferred installation baseline and includes the Direct CDN HLS implementation tested on the NAS with physical iPhone and desktop Chromium playback.
+
+## Current playback baseline
+
+TorBox HLS output is played in the browser, with eligible CDN media segments delivered directly to the viewer while Marquee handles authentication and playlists. No NAS-side video transcoding is required. The current implementation forces HLS as an experimental diagnostic; automatic fallback, output quality/HDR, cross-device coverage and security validation remain outstanding. See [the experiment report](docs/DIRECT-CDN-HLS-EXPERIMENT.md) before production use.
+
+```sh
+git clone --branch main https://github.com/ray0189/marquee-max.git
+cd marquee-max
+```
+
+Earlier Marquee and Nuvio variants are superseded as development targets; their history is retained.
 
 - **Unified foundation:** catalogue, invites, device sessions, audio/subtitles, continue watching, administration, monitoring, encrypted backups and migration.
 - **Fusion provider support:** TorBox, Real-Debrid, AllDebrid, Premiumize, Debrid-Link and Offcloud adapters, with their mocked HTTP tests. Optional providers require their own accounts and configuration.
