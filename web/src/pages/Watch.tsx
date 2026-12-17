@@ -56,7 +56,8 @@ export default function Watch() {
     if (hash || !streams.items.length || player === "ask") return; // the best source depends on the player
     const top = streams.items[0];
     const sure = top.cached && (!!app || playPath(top.release) !== "hls");
-    const wait = streams.final ? 0 : sure ? 1200 : 4000;
+    // An installed app plays any container or codec, so a cached top result is as good as it gets: barely wait.
+    const wait = streams.final ? 0 : sure ? (app && top.cached ? 300 : 1200) : 4000;
     const t = setTimeout(() => setSp((q) => (q.get("h") ? q : new URLSearchParams({ ...Object.fromEntries(q), h: streams.items[0].hash })), { replace: true }), wait);
     return () => clearTimeout(t);
   }, [hash, streams.items, streams.final, setSp, player, app]);

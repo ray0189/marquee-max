@@ -44,6 +44,8 @@ export function ExternalPlayer({ app, item, year, runtime, resume, onFail, onBro
   const field = useRef<HTMLInputElement>(null);
   const madeAt = useRef(0);
   const failRef = useRef(onFail);
+  const pendingRef = useRef<Pending | null>(null);
+  const opened = (p: Pending) => setPending({ ...p, duration: p.duration || (minutesRef.current ?? 0) * 60, openedAt: Date.now() });
   failRef.current = onFail;
 
   // Apps that can't report back: when the viewer returns, ask where they stopped.
@@ -61,13 +63,32 @@ export function ExternalPlayer({ app, item, year, runtime, resume, onFail, onBro
     return () => document.removeEventListener("visibilitychange", onShow);
   }, [toAsk]);
 
+  // The episode's length only matters later (to guess where the viewer stopped), so it never delays opening the
+  // app: fetched alongside, and patched into the pending play when it arrives.
+  const minutesRef = useRef<number | null>(type === "tv" ? null : runtime);
+  useEffect(() => {
+    minutesRef.current = type === "tv" ? null : runtime;
+    if (type !== "tv") return;
+    let live = true;
+    api<{ episodes: Episode[] }>(`/api/meta/tv/${id}/season/${season}`)
+      .then((r) => r.episodes.find((e) => e.number === episode)?.runtime ?? runtime)
+      .catch(() => runtime)
+      .then((m) => {
+        if (!live) return;
+        minutesRef.current = m;
+        const dur = (m ?? 0) * 60;
+        if (pendingRef.current) pendingRef.current = { ...pendingRef.current, duration: dur };
+        const stored = getPending();
+        if (stored && samePlay(stored, { type, id, season, episode }) && !stored.duration) setPending({ ...stored, duration: dur });
+      });
+    return () => {
+      live = false;
+    };
+  }, [type, id, season, episode, runtime]);
+
   const prepare = useCallback(async () => {
-    const [res, minutes] = await Promise.all([
-      post<PlayResult>("/api/play", { media_type: type, tmdb_id: id, hash, season, episode, mode: "direct" }),
-      type === "tv"
-        ? api<{ episodes: Episode[] }>(`/api/meta/tv/${id}/season/${season}`).then((r) => r.episodes.find((e) => e.number === episode)?.runtime ?? runtime).catch(() => runtime)
-        : runtime,
-    ]);
+    const res = await post<PlayResult>("/api/play", { media_type: type, tmdb_id: id, hash, season, episode, mode: "direct" });
+    const minutes = minutesRef.current;
     const url = new URL(res.url, location.origin).href; // the server's relay link is relative
     const name = type === "tv" ? `${title} ${epLabel(season, episode)}` : title;
     const link = app.link?.({ url, title: name, filename: fileName({ title, season, episode }, year, res.file.name), position: resume, origin: location.origin }) ?? null;
@@ -77,8 +98,6 @@ export function ExternalPlayer({ app, item, year, runtime, resume, onFail, onBro
     return t;
   }, [app, type, id, season, episode, hash, title, poster, backdrop, year, runtime, resume]);
 
-  const opened = (p: Pending) => setPending({ ...p, openedAt: Date.now() });
-  const pendingRef = useRef<Pending | null>(null);
 
   const failed = useCallback((e: unknown) => {
     const msg = e instanceof ApiError ? e.message : "Couldn't prepare this file. Try another source.";
