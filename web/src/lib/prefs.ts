@@ -7,8 +7,8 @@ export interface Prefs {
   audioLang: string;
   /** Two-letter subtitle language turned on last time, or null for subtitles off. */
   subLang: string | null;
-  /** Player chosen on this device, or null to use the default (see lib/external.ts). */
-  player: "browser" | "infuse" | null;
+  /** Player chosen on this device: "browser" or an app id from lib/players.ts. null: not chosen yet. */
+  player: string | null;
 }
 
 const KEY = "mq_prefs_v1";

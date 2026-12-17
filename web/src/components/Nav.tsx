@@ -1,4 +1,4 @@
-import { ArrowLeft, Film, Home, Search, Tv } from "lucide-react";
+import { ArrowLeft, Film, Home, Search, Settings, Tv } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useBack } from "../lib/back";
@@ -33,7 +33,7 @@ export function Nav({ label }: { label: string }) {
   // Back wherever there's somewhere to go back to: a title page, or a "See all" list (a browse page with
   // filters). Home and the Films/Series tabs are top-level, so they don't get one.
   const { pathname, search: query } = useLocation();
-  const showBack = pathname.startsWith("/title/") || (pathname.startsWith("/browse/") && query.length > 1);
+  const showBack = pathname.startsWith("/title/") || pathname === "/settings" || (pathname.startsWith("/browse/") && query.length > 1);
   const back = useBack("/");
 
   const link = ({ isActive }: { isActive: boolean }) => `rounded-full px-4 py-1.5 text-sm font-semibold transition ${isActive ? "bg-white text-black" : "text-bone-dim hover:text-bone"}`;
@@ -66,9 +66,10 @@ export function Nav({ label }: { label: string }) {
               <span className="hidden text-bone-dim md:inline">Search</span>
               <kbd className="ml-1 hidden rounded border border-white/15 px-1.5 text-[10px] text-bone-mute lg:inline">/</kbd>
             </button>
-            <div className="hidden h-9 w-9 items-center justify-center rounded-full bg-white/15 text-sm font-bold md:flex" title={label}>
-              {label.slice(0, 1).toUpperCase()}
-            </div>
+            <Link to="/settings" aria-label="Settings" title={`${label} · Settings`} className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-sm font-bold transition hover:bg-white/25">
+              <Settings size={17} className="md:hidden" />
+              <span className="hidden md:inline">{label.slice(0, 1).toUpperCase()}</span>
+            </Link>
           </div>
         </div>
       </header>

@@ -1,12 +1,13 @@
-import { ArrowLeft, ExternalLink, ListVideo, X } from "lucide-react";
+import { ArrowLeft, ListVideo, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { ExternalPlayer } from "../components/ExternalPlayer";
 import { Player } from "../components/Player";
+import { PlayerPicker } from "../components/PlayerPicker";
 import { StreamList } from "../components/StreamList";
-import { infuseAvailable, playerChoice, type PlayerChoice } from "../lib/external";
 import { epLabel } from "../lib/format";
+import { appFor, BROWSER, playerChoice } from "../lib/players";
 import { setPrefs } from "../lib/prefs";
 import { useStreams } from "../lib/useStreams";
 import type { HistoryItem, MediaType, Meta, StreamItem } from "../types";
@@ -27,8 +28,9 @@ export default function Watch() {
   const [resume, setResume] = useState<number | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [player, setPlayer] = useState<PlayerChoice>(playerChoice);
-  const usePlayer = (c: PlayerChoice) => {
+  const [player, setPlayer] = useState(playerChoice);
+  const app = appFor(player);
+  const choosePlayer = (c: string) => {
     setPrefs({ player: c });
     setFailed(null);
     setPlayer(c);
@@ -51,13 +53,13 @@ export default function Watch() {
   // plays here without TorBox's transcode, start almost at once; otherwise give slower indexers up to 4 s, since
   // early results are often not the best ones.
   useEffect(() => {
-    if (hash || !streams.items.length) return;
+    if (hash || !streams.items.length || player === "ask") return; // the best source depends on the player
     const top = streams.items[0];
-    const sure = top.cached && (player === "infuse" || playPath(top.release) !== "hls");
+    const sure = top.cached && (!!app || playPath(top.release) !== "hls");
     const wait = streams.final ? 0 : sure ? 1200 : 4000;
     const t = setTimeout(() => setSp((q) => (q.get("h") ? q : new URLSearchParams({ ...Object.fromEntries(q), h: streams.items[0].hash })), { replace: true }), wait);
     return () => clearTimeout(t);
-  }, [hash, streams.items, streams.final, setSp, player]);
+  }, [hash, streams.items, streams.final, setSp, player, app]);
 
   const found = hash ? streams.items.find((i) => i.hash === hash) : undefined;
   const [grace, setGrace] = useState(true);
@@ -99,11 +101,9 @@ export default function Watch() {
   const pill = "flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-sm font-medium text-bone ring-1 ring-white/10 backdrop-blur-md transition hover:bg-white/20";
   const sourcesBtn = (
     <div className="flex items-center gap-2">
-      {player === "browser" && infuseAvailable() && (
-        <button onClick={() => usePlayer("infuse")} className={pill} title="Always play in Infuse on this device">
-          <ExternalLink size={16} /> Infuse
-        </button>
-      )}
+      <Link to="/settings" aria-label="Choose a player" title="Choose a player" className={pill}>
+        <Settings size={16} />
+      </Link>
       <button onClick={() => setDrawer((d) => !d)} className={pill}>
         <ListVideo size={16} /> Sources
       </button>
@@ -112,14 +112,29 @@ export default function Watch() {
   return (
     <div className="fixed inset-0 overflow-hidden bg-black">
       <main className="h-full w-full">
-        {hash && meta && resume !== null && player === "infuse" ? (
+        {player === "ask" ? (
+          <div className="h-full overflow-y-auto">
+            <div className="mx-auto max-w-md px-5 pb-16 pt-20">
+              <button aria-label="Back" onClick={back} className="safe-t absolute left-3 top-3 grid size-10 place-items-center rounded-full text-bone hover:bg-white/10">
+                <ArrowLeft size={22} />
+              </button>
+              <h1 className="font-display text-2xl font-bold text-bone">How do you want to watch?</h1>
+              <p className="mb-5 mt-1 text-sm text-bone-dim">Pick an app you have installed, or play here. You can change it any time in Settings.</p>
+              <PlayerPicker value="" onPick={choosePlayer} />
+            </div>
+          </div>
+        ) : app && external && resume !== null ? (
           <ExternalPlayer
-            item={external!}
-            year={meta.year}
-            runtime={meta.runtime}
+            app={app}
+            item={external}
+            year={meta!.year}
+            runtime={meta!.runtime}
             resume={resume}
             onFail={onFail}
-            onBrowser={() => usePlayer("browser")}
+            onBrowser={() => {
+              setFailed(null);
+              setPlayer(BROWSER); // this time only: the saved choice is changed in Settings
+            }}
             onBack={back}
             actions={sourcesBtn}
           />
