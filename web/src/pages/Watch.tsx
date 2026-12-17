@@ -1,10 +1,14 @@
-import { ArrowLeft, ListVideo, X } from "lucide-react";
+import { ArrowLeft, ListVideo, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { ExternalPlayer } from "../components/ExternalPlayer";
 import { Player } from "../components/Player";
+import { PlayerPicker } from "../components/PlayerPicker";
 import { StreamList } from "../components/StreamList";
 import { epLabel } from "../lib/format";
+import { appFor, BROWSER, playerChoice } from "../lib/players";
+import { setPrefs } from "../lib/prefs";
 import { useStreams } from "../lib/useStreams";
 import type { HistoryItem, MediaType, Meta, StreamItem } from "../types";
 import { useBack } from "../lib/back";
@@ -24,6 +28,13 @@ export default function Watch() {
   const [resume, setResume] = useState<number | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [player, setPlayer] = useState(playerChoice);
+  const app = appFor(player);
+  const choosePlayer = (c: string) => {
+    setPrefs({ player: c });
+    setFailed(null);
+    setPlayer(c);
+  };
 
   const streams = useStreams(mt, tid, season, episode, mt === "movie" || (season != null && episode != null));
 
@@ -34,7 +45,7 @@ export default function Watch() {
   useEffect(() => {
     setResume(null);
     api<HistoryItem | null>(`/api/history/${mt}/${tid}`)
-      .then((h) => setResume(h && (mt === "movie" || (h.season === season && h.episode === episode)) && h.duration > 0 && h.position / h.duration < 0.94 ? h.position : 0))
+      .then((h) => setResume(h && (mt === "movie" || (h.season === season && h.episode === episode)) && (h.duration <= 0 || h.position / h.duration < 0.94) ? h.position : 0))
       .catch(() => setResume(0));
   }, [mt, tid, season, episode]);
 
@@ -42,13 +53,14 @@ export default function Watch() {
   // plays here without TorBox's transcode, start almost at once; otherwise give slower indexers up to 4 s, since
   // early results are often not the best ones.
   useEffect(() => {
-    if (hash || !streams.items.length) return;
+    if (hash || !streams.items.length || player === "ask") return; // the best source depends on the player
     const top = streams.items[0];
-    const sure = top.cached && playPath(top.release) !== "hls";
-    const wait = streams.final ? 0 : sure ? 1200 : 4000;
+    const sure = top.cached && (!!app || playPath(top.release) !== "hls");
+    // An installed app plays any container or codec, so a cached top result is as good as it gets: barely wait.
+    const wait = streams.final ? 0 : sure ? (app && top.cached ? 300 : 1200) : 4000;
     const t = setTimeout(() => setSp((q) => (q.get("h") ? q : new URLSearchParams({ ...Object.fromEntries(q), h: streams.items[0].hash })), { replace: true }), wait);
     return () => clearTimeout(t);
-  }, [hash, streams.items, streams.final, setSp]);
+  }, [hash, streams.items, streams.final, setSp, player, app]);
 
   const found = hash ? streams.items.find((i) => i.hash === hash) : undefined;
   const [grace, setGrace] = useState(true);
@@ -75,6 +87,8 @@ export default function Watch() {
     setDrawer(true);
   }, []);
 
+  const external = hash && meta ? { type: mt, id: tid, season, episode, hash, title: meta.title, poster: meta.poster, backdrop: meta.backdrop } : null;
+
   const pick = (it: StreamItem) => {
     setFailed(null);
     setDrawer(false);
@@ -85,15 +99,47 @@ export default function Watch() {
 
   const title = meta?.title ?? "";
   const back = useBack(`/title/${mt}/${tid}`);
+  const pill = "flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-sm font-medium text-bone ring-1 ring-white/10 backdrop-blur-md transition hover:bg-white/20";
   const sourcesBtn = (
-    <button onClick={() => setDrawer((d) => !d)} className="flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-sm font-medium text-bone ring-1 ring-white/10 backdrop-blur-md transition hover:bg-white/20">
-      <ListVideo size={16} /> Sources
-    </button>
+    <div className="flex items-center gap-2">
+      <Link to="/settings" aria-label="Choose a player" title="Choose a player" className={pill}>
+        <Settings size={16} />
+      </Link>
+      <button onClick={() => setDrawer((d) => !d)} className={pill}>
+        <ListVideo size={16} /> Sources
+      </button>
+    </div>
   );
   return (
     <div className="fixed inset-0 overflow-hidden bg-black">
       <main className="h-full w-full">
-        {hash && meta && resume !== null ? (
+        {player === "ask" ? (
+          <div className="h-full overflow-y-auto">
+            <div className="mx-auto max-w-md px-5 pb-16 pt-20">
+              <button aria-label="Back" onClick={back} className="safe-t absolute left-3 top-3 grid size-10 place-items-center rounded-full text-bone hover:bg-white/10">
+                <ArrowLeft size={22} />
+              </button>
+              <h1 className="font-display text-2xl font-bold text-bone">How do you want to watch?</h1>
+              <p className="mb-5 mt-1 text-sm text-bone-dim">Pick an app you have installed, or play here. You can change it any time in Settings.</p>
+              <PlayerPicker value="" onPick={choosePlayer} />
+            </div>
+          </div>
+        ) : app && external && resume !== null ? (
+          <ExternalPlayer
+            app={app}
+            item={external}
+            year={meta!.year}
+            runtime={meta!.runtime}
+            resume={resume}
+            onFail={onFail}
+            onBrowser={() => {
+              setFailed(null);
+              setPlayer(BROWSER); // this time only: the saved choice is changed in Settings
+            }}
+            onBack={back}
+            actions={sourcesBtn}
+          />
+        ) : hash && meta && resume !== null ? (
           <Player
             type={mt}
             id={tid}

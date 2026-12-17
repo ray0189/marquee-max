@@ -94,6 +94,7 @@ async def test_realdebrid_cached_add_and_play():
     with mock_http(rd(st)):
         res = await playback.play(H, None, None, "direct", "1.1.1.1", link_id=3, device_id=4)
         assert res["provider"] == "realdebrid" and res["url"] == "https://dl.example.com/x/Film.mkv"
+        assert res["transcodes"] is True
         assert res["proxy"].startswith("/api/pmedia/")
         assert media.read(res["proxy"].rsplit("/", 1)[1])[:3] == ("realdebrid", "RD1", 1)
         hls = await playback.play(H, None, None, "hls", "1.1.1.1", link_id=3, device_id=4)
@@ -149,6 +150,7 @@ async def test_alldebrid_episode_play_and_errors():
             await p.verify("wrong-key-123")
         res = await playback.play(H, 1, 2, "direct", "1.1.1.1", link_id=1, device_id=1)
         assert res["provider"] == "alldebrid" and res["url"] == "https://dl.example.com/E2.mkv"
+        assert res["transcodes"] is False
         lib = await p.library()
         assert lib and lib[0]["files"][0]["name"] == "Show.S01/Show.S01E01.1080p.mkv"
         with pytest.raises(Exception) as ei:
@@ -192,6 +194,7 @@ async def test_premiumize_cache_quota_and_play():
         assert await p.cached_status([H, "c" * 40]) == {H: True, "c" * 40: True}
         res = await playback.play(H, None, None, "direct", "1.1.1.1", link_id=1, device_id=1)
     assert res["url"] == "https://pm.example.com/dl/1" and res["provider"] == "premiumize"
+    assert res["transcodes"] is False
     await rds.redis.flushall()
     with mock_http(pm(False)):
         with pytest.raises(Exception) as ei:
@@ -289,6 +292,7 @@ async def test_play_falls_through_to_next_provider():
     with mock_http(h):
         res = await playback.play(H, None, None, "direct", "1.1.1.1", link_id=1, device_id=1)
     assert res["provider"] == "debridlink"
+    assert res["transcodes"] is False  # "unknown" counts as no
 
 
 async def test_capabilities_are_tri_state():

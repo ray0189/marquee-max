@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { withSession } from "../api";
+import { appFor, playerChoice } from "./players";
 import { rankForBrowser } from "./rank";
 import type { MediaType, StreamEvent, StreamItem } from "../types";
 
@@ -60,5 +61,7 @@ export function useStreams(type: MediaType, id: number, season?: number | null, 
     return () => es.close();
   }, [type, id, season, episode, enabled]);
 
-  return useMemo(() => ({ ...state, items: rankForBrowser(state.items) }), [state]);
+  // Other apps play every format, so they keep the server's order (the admin's quality settings).
+  const external = !!appFor(playerChoice());
+  return useMemo(() => (external ? state : { ...state, items: rankForBrowser(state.items) }), [state, external]);
 }

@@ -7,6 +7,8 @@ import Browse from "./pages/Browse";
 import Home from "./pages/Home";
 import Join from "./pages/Join";
 import NoAccess from "./pages/NoAccess";
+import Played from "./pages/Played";
+import Settings from "./pages/Settings";
 import Title from "./pages/Title";
 
 const loadWatch = () => import("./pages/Watch");
@@ -77,6 +79,8 @@ export default function App() {
             <Route path="/browse/:type" element={<Browse />} />
             <Route path="/title/:type/:id" element={<Title />} />
             <Route path="/watch/:type/:id" element={<Watch />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/played/:outcome?" element={<Played />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

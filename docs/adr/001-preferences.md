@@ -18,3 +18,5 @@ picture and volume boost.
 ## Consequences
 - Viewers keep their audio choice. A chosen subtitle language now carries over to the next title.
 - New preferences are added to `Prefs`, not as new storage keys.
+- 2026-12-17: the player to open films in (browser or an installed app) is a third preference, with a Settings page.
+  It picks where a film opens, not how the in-page engine behaves, so the decision above still stands.

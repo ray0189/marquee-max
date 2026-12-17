@@ -12,6 +12,7 @@ import { HlsWarmer } from "../lib/hlsWarm";
 import { classify, NET_RETRIES, nextStep, retryDelayMs, SourceUnreachable, type FailureKind } from "../lib/failure";
 import { planFile, type Plan, type Stage } from "../lib/plan";
 import { prefs, setPrefs } from "../lib/prefs";
+import { afterHlsFailure, afterHlsStartError, canTranscode, HLS_RETRIES, startRoute, type StartRoute } from "../lib/route";
 import { audioScore, RemuxSession, remuxSupported, warmRemux } from "../lib/remux";
 import { PlayerControls, type AudioOption } from "./PlayerControls";
 import type { AudioTrack, MediaType, PlayResult, Release, SubtitleTrack } from "../types";
@@ -82,6 +83,8 @@ export function Player(p: Props) {
   readyRef.current = ready;
   const falling = useRef(false); // a fallback is in progress: later triggers for the same failure are ignored
   const hlsRetries = useRef(0);
+  const route = useRef<StartRoute | null>(null); // how this play started (lib/route.ts)
+  const hlsFellBack = useRef(false); // already moved from TorBox HLS to the file once: never again
   const t0 = useRef(Date.now());
   const [startMs, setStartMs] = useState<number | null>(null);
   const resumeAt = useRef(p.resume);
@@ -110,6 +113,10 @@ export function Player(p: Props) {
       post<PlayResult>("/api/play", { media_type: p.type, tmdb_id: p.id, hash: p.hash, season: p.season, episode: p.episode, mode, audio_index: audioIndex ?? undefined }),
     [p.type, p.id, p.hash, p.season, p.episode],
   );
+
+  /** HLS is only requested from TorBox or a provider that says it can transcode; others get a clear message. */
+  const noTranscode = (d: PlayResult | null) =>
+    new ApiError(409, "NO_TRANSCODE", `This file can't play in this browser, and ${d?.provider ?? "this provider"} can't convert it. Try another source or an installed player.`);
 
   const fail = useCallback(
     (e: unknown) => {
@@ -145,6 +152,7 @@ export function Player(p: Props) {
         resumed.current = false; // bootstrap first, then seek once the native decoder is ready
         return { ...direct, mode: "remux", url: session.url, mime: "video/mp4", note: plan.note };
       }
+      if (!canTranscode(direct)) throw noTranscode(direct);
       tried.current.add("hls");
       setStatus("Preparing a stream your device can play…");
       return { ...(await playReq("hls")), note: plan.note };
@@ -177,6 +185,8 @@ export function Player(p: Props) {
     tried.current = new Set();
     netRetries.current = 0;
     hlsRetries.current = 0;
+    route.current = null;
+    hlsFellBack.current = false;
     falling.current = false;
     directRes.current = null;
     autoLang.current = false;
@@ -189,6 +199,10 @@ export function Player(p: Props) {
         if (p.release && !remuxSupported() && playPath(p.release) === "hls") {
           // Old browser that can neither play nor repackage this file: straight to the transcode.
           setStatus("Preparing a transcoded stream…");
+          const direct = await playReq("direct");
+          directRes.current = direct;
+          if (cancelled) return;
+          if (!canTranscode(direct)) throw noTranscode(direct);
           tried.current.add("hls");
           res = await playReq("hls");
         } else {
@@ -197,9 +211,10 @@ export function Player(p: Props) {
           directRes.current = direct;
           if (cancelled) return;
 
-          // Temporary diagnostic: force HLS and surface request failures.
-          if (true) {
-            setStatus("Preparing direct CDN streaming…");
+          // A TorBox link the server would have to relay (it carries the account key) starts on TorBox's HLS, so a
+          // whole film isn't relayed through the server. If that fails, play the file instead (lib/route.ts).
+          route.current = startRoute(direct);
+          if (route.current === "hls-first") {
             try {
               const hls = await playReq("hls");
               if (cancelled) return;
@@ -211,8 +226,10 @@ export function Player(p: Props) {
               }
             } catch (e) {
               if (cancelled) return;
-              throw e;
+              if (afterHlsStartError(route.current, true) === "fail") throw e;
+              console.warn("[marquee] hls start failed; playing the file", e);
             }
+            hlsFellBack.current = true;
           }
 
           setStatus("Opening the film…");
@@ -336,6 +353,7 @@ export function Player(p: Props) {
           // the file itself can't be repackaged here: fall through to the transcode
         }
         if (!tried.current.has("hls")) {
+          if (d && !canTranscode(d)) throw noTranscode(d);
           tried.current.add("hls");
           setStatus("This file can't play on this device. Switching to a transcoded stream…");
           const res = await playReq("hls", audio);
@@ -355,7 +373,29 @@ export function Player(p: Props) {
   // at the same second, twice at most. This is already the transcode; nothing here ever *starts* a transcode.
   const recoverHls = useCallback(
     async (why: string) => {
-      if (hlsRetries.current >= 2) {
+      const next = afterHlsFailure({ retries: hlsRetries.current, route: route.current, hasDirect: !!directRes.current, fellBack: hlsFellBack.current });
+      if (next === "file") {
+        // TorBox's stream keeps failing: play the file from the same second, in the same language (prefs.audioLang
+        // follows the viewer's audio choice). Once only: a failure after this never returns to HLS.
+        hlsFellBack.current = true;
+        console.warn("[marquee] hls failed; playing the file", why);
+        resumeAt.current = placeNow();
+        resumed.current = false;
+        playing.current = false;
+        setReady(null);
+        setStatus("The stream stopped. Playing the file instead…");
+        try {
+          const d = await playReq("direct"); // fresh: the first link may have expired
+          directRes.current = d;
+          const plan = await planFile(d, 0, prefLang());
+          const res = await realise(d, plan, () => false);
+          if (res) setReady(res);
+        } catch (e) {
+          fail(e);
+        }
+        return;
+      }
+      if (next === "give-up") {
         const msg = `The stream stopped working${why ? ` (${why})` : ""}.`;
         setError(msg);
         return void p.onFail(msg);
@@ -366,7 +406,7 @@ export function Player(p: Props) {
       resumed.current = false;
       playing.current = false;
       setReady(null);
-      setStatus(`Reconnecting to the stream (${hlsRetries.current} of 2)…`);
+      setStatus(`Reconnecting to the stream (${hlsRetries.current} of ${HLS_RETRIES})…`);
       try {
         await new Promise((r) => setTimeout(r, 1500 * hlsRetries.current));
         setReady(await playReq("hls", audio));
@@ -375,7 +415,7 @@ export function Player(p: Props) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [playReq, audio, fail, p.onFail],
+    [playReq, audio, fail, realise, p.onFail],
   );
   useEffect(() => {
     if (ready?.mode !== "hls") return;

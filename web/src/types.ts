@@ -102,6 +102,12 @@ export interface PlayResult {
   hints: Release;
   audios?: AudioTrack[];
   needs_transcoding?: boolean | null;
+  /** The server relays this link (it carries an account key, or the provider ties it to the server's IP). */
+  proxied?: boolean;
+  /** Set for every provider except TorBox. */
+  provider?: string;
+  /** Non-TorBox providers only: whether it can transcode to HLS. */
+  transcodes?: boolean;
 }
 
 export type StreamEvent =

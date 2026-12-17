@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 
 from .adult import is_adult
 from .language import is_english
-from . import indexers as ix_mod, library, settings_store as store
+from . import cachekeys, indexers as ix_mod, library, settings_store as store
 from .providers import registry
 from .providers.errors import ProviderError
 from .indexers import Candidate
@@ -232,7 +232,7 @@ async def _prewarm(top: dict, season: int | None, episode: int | None, ip: str, 
         f = pick_file(item["files"], season, episode, *(film or (None, None)))
         if not f:
             return
-        ck = f"play:{top['hash']}:{f['id']}:{ip}"
+        ck = cachekeys.torbox_cdn(item["id"], f["id"], ip)
         if await redis.exists(ck):
             return
         lp = registry.get(await library.provider_name())

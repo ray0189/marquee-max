@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import audit, devices, limiter, playback, resolver, search, subtitles, tmdb, torbox
+from .. import advanced, audit, devices, limiter, playback, resolver, search, subtitles, tmdb, torbox
 from ..logsafe import public_error
 from ..config import cfg
 from ..providers import registry
@@ -436,7 +436,7 @@ _SAFE_HLS_PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 async def hls_proxy(pid: str, path: str, request: Request):
     """Transcoded (HLS) stream whose TorBox URL embeds the account key: relay the playlist and segments.
     Relative entries resolve against this route by themselves; absolute ones on the same host are rewritten."""
-    if not cfg.torbox_relay_fallback:
+    if not await advanced.relay_fallback():
         raise HTTPException(409, {"code": "MEDIA_RELAY_DISABLED", "message": "Server video relay is disabled. Press play again for a direct TorBox link."})
     # Only plain file names under the stream's own folder: no "..", leading slash, backslash or full URL, which
     # could otherwise reach other paths on TorBox's servers with this stream's token.
@@ -479,7 +479,8 @@ async def hls_proxy(pid: str, path: str, request: Request):
                 raise HTTPException(502, {"code": "UPSTREAM", "message": "TorBox's playlist was too large."})
     finally:
         await up.aclose()
-    out = await rewrite_playlist(body.decode("utf-8", "replace"), origin, base_dir, registry.get("torbox").embeds_secret)
+    out = await rewrite_playlist(body.decode("utf-8", "replace"), origin, base_dir, registry.get("torbox").embeds_secret,
+                                direct_segments=await advanced.direct_segments())
     return Response(out, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 
@@ -513,7 +514,7 @@ async def _safe_ref(ref: str, host: str, base_dir: str, embeds_secret) -> str | 
     return f"{r}?{q}" if q and not await embeds_secret(q) else r
 
 
-async def rewrite_playlist(text: str, origin, base_dir: str, embeds_secret) -> str:
+async def rewrite_playlist(text: str, origin, base_dir: str, embeds_secret, direct_segments: bool = False) -> str:
     """Rewrite an HLS playlist so every URI (media lines and URI="..." attributes in EXT-X-KEY, EXT-X-MAP,
     EXT-X-MEDIA, EXT-X-I-FRAME-STREAM-INF, ...) goes through this relay. A reference that can't be relayed, or
     would still carry a credential to the browser, is dropped together with the tag that describes it, so the
@@ -544,7 +545,11 @@ async def rewrite_playlist(text: str, origin, base_dir: str, embeds_secret) -> s
             while lines and lines[-1].startswith(_PAIRED):  # drop the tags that described the removed entry
                 lines.pop()
             continue
-        # Experimental direct TorBox HLS segment delivery.
+        # Experimental direct TorBox HLS segment delivery (admin setting, off by default). The browser then fetches
+        # these .ts files straight from TorBox's CDN, so they skip the invite and device checks on this server.
+        if not direct_segments:
+            lines.append(r)
+            continue
         from urllib.parse import urljoin, urlsplit, unquote
 
         target = urljoin(host + base_dir, r)
@@ -579,7 +584,7 @@ async def media(sig: str, request: Request):
     authorisation: it is only ever issued by /play to a valid invite link, so no cookie is needed. That keeps
     it working for native iOS players and any device that drops cookies.
     """
-    if not cfg.torbox_relay_fallback:
+    if not await advanced.relay_fallback():
         raise HTTPException(409, {"code": "MEDIA_RELAY_DISABLED", "message": "Server video relay is disabled. Press play again for a direct TorBox link."})
     ids = read_media(sig)
     if not ids:
