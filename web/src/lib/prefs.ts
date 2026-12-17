@@ -7,11 +7,13 @@ export interface Prefs {
   audioLang: string;
   /** Two-letter subtitle language turned on last time, or null for subtitles off. */
   subLang: string | null;
+  /** Player chosen on this device, or null to use the default (see lib/external.ts). */
+  player: "browser" | "infuse" | null;
 }
 
 const KEY = "mq_prefs_v1";
 const LEGACY_AUDIO = "mq_audio_lang_v2"; // the audio choice older versions saved on its own
-const DEFAULTS: Prefs = { audioLang: "en", subLang: null };
+const DEFAULTS: Prefs = { audioLang: "en", subLang: null, player: null };
 
 function read(): Prefs {
   try {

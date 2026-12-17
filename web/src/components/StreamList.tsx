@@ -1,5 +1,6 @@
 import { Loader2, Zap } from "lucide-react";
 import { canDirectPlay, playPath } from "../lib/compat";
+import { playerChoice } from "../lib/external";
 import { fmtSize, releaseTags, resLabel } from "../lib/format";
 import type { StreamsState } from "../lib/useStreams";
 import type { StreamItem } from "../types";
@@ -13,6 +14,7 @@ interface Props {
 
 export function StreamList({ state, onPick, activeHash, compact }: Props) {
   const { items, final, hidden, error, warning, indexers } = state;
+  const infuse = playerChoice() === "infuse";
   return (
     <div>
       <div className="mb-3 flex items-center gap-3 text-xs text-bone-mute">
@@ -78,8 +80,8 @@ export function StreamList({ state, onPick, activeHash, compact }: Props) {
                 </div>
                 <div className="hidden shrink-0 text-right sm:block">
                   <div className="text-sm font-semibold text-bone">{fmtSize(it.size)}</div>
-                  <div className={`text-xs ${playPath(it.release) !== "hls" ? "text-moss" : "text-bone-mute"}`} title={direct.ok ? undefined : direct.reason}>
-                    {direct.ok ? "Plays directly" : playPath(it.release) === "remux" ? "Instant · browser remux" : "Converted by TorBox"}
+                  <div className={`text-xs ${infuse || playPath(it.release) !== "hls" ? "text-moss" : "text-bone-mute"}`} title={infuse || direct.ok ? undefined : direct.reason}>
+                    {infuse ? "Plays in Infuse" : direct.ok ? "Plays directly" : playPath(it.release) === "remux" ? "Instant · browser remux" : "Converted by TorBox"}
                   </div>
                 </div>
               </button>

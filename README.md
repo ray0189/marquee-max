@@ -19,6 +19,12 @@ Earlier Marquee and Nuvio variants are superseded as development targets; their 
 - **Max fixes:** compatible MP4 starts directly without forced index downloads; same-file remux recovery retains position; a changing hero list cannot select an out-of-range title.
 - **Direct TorBox transport:** viewer-specific CDN resolution and cached URLs, with no speculative transcode. This installation enables `TORBOX_RELAY_FALLBACK=true` in `.env`: links containing the account key stay on the server and play through a signed relay URL. Safe links still stream directly. Relayed video uses NAS/VPS bandwidth. Restart the API and worker after changing this setting; installations without this override keep relay disabled by default.
 
+## Playing in Infuse
+
+On iPhone, iPad and Mac, Play opens the original file in [Infuse](https://firecore.com/infuse) by default (8.4.7 or later). Each device can switch to the browser player and back from the watch page; other devices always use the browser player. Closing the video in Infuse returns to Marquee and saves the position.
+
+Infuse uses direct file links, never TorBox HLS. If TorBox's link contains the account key, the file goes through the signed server relay, so `TORBOX_RELAY_FALLBACK=true` is needed and the server carries that traffic. Infuse gets sources in the admin's quality order, not the browser's: if a 4K remux is too heavy for a viewer's connection, pick a lighter one under Sources (admin has no maximum-resolution setting; a higher browser-friendly bias favours lighter files).
+
 ## Start
 
 Open the app on this Mac at **http://localhost:8080**. Administration is at **http://localhost:8081/admin**. Start the app with `start-mac.command` first. These local URLs work only on this Mac; to share access, configure a public address and create a viewer invite in admin.
