@@ -22,9 +22,9 @@ The user confirmed playback on a physical iPhone seemed fine, with minor seeking
 
 ## Release blockers
 
-- Replace forced HLS with capability- and delivery-aware selection; preserve direct file playback where safe, and restore automatic fallback on both request and runtime HLS failure, preserving position and tracks.
-- Add explicit opt-in configuration for direct segment delivery. Do not infer that a stripped query was unnecessary: validate original references before bypassing relay.
-- Verify capability URL expiry, cross-network access, revocation behavior, redirects, host validation, encoded secret handling and credential leakage. Direct segment requests bypass Marquee's per-request invite/device checks; do not claim equivalent revocation guarantees.
+- ~~Replace forced HLS with capability- and delivery-aware selection~~ **Done** (`fix/hls-provider-fallback`, `web/src/lib/route.ts`): a safe direct link plays the file; a TorBox link the server would relay starts on HLS and falls back to the file once (request failure, or 2 failed recoveries), keeping position and audio language; HLS is only requested from TorBox or a provider whose play response says `transcodes: true`.
+- ~~Add explicit opt-in configuration for direct segment delivery~~ **Done**: Admin → Advanced → Video delivery → "Direct TorBox segment delivery", off by default. Only `https` `.ts` references on the playlist's own `*.tb-cdn.io`/`*.tb-cdn.st` host, inside the stream's folder, with no query, fragment, userinfo, `%` or `..`, and no embedded secret, are emitted directly (tests: `api/tests/test_delivery_settings.py`). References that carried a query are never sent direct.
+- Verify capability URL expiry, cross-network access, revocation behavior, redirects, host validation, encoded secret handling and credential leakage. Direct segment requests bypass Marquee's per-request invite/device checks; do not claim equivalent revocation guarantees. **Still open:** expiry, cross-network and revocation behaviour of TorBox's segment URLs have not been measured against the real CDN; keep the setting off where revocation matters.
 - Test nested playlists, encryption/init references, MIME handling, CSP, audio/dialogue, subtitles, HDR/SDR, long playback, seeking, and desktop/Android compatibility. Verify actual output codecs and battery use.
 - Add automated rewrite/security and playback fallback tests; run CI before merging. No production deployment or main-branch change was performed.
 

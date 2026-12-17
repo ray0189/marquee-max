@@ -5,6 +5,8 @@ without the key behaves exactly like before. Validation is server-side (pydantic
 fields that only take effect after the API/worker restart; everything else applies within ~20 s (settings cache).
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from . import settings_store as store
@@ -16,10 +18,17 @@ class Runtime(BaseModel):
     search_ingest_hours: int = Field(24, ge=6, le=168)  # worker: TMDB -> Meilisearch catalogue refresh interval
 
 
+class Delivery(BaseModel):
+    # "env" keeps TORBOX_RELAY_FALLBACK from .env, so an existing install behaves exactly as before.
+    relay_fallback: Literal["env", "on", "off"] = "env"
+    direct_ts_segments: bool = False  # experimental: browser fetches TorBox .ts segments straight from the CDN
+
+
 class Advanced(BaseModel):
     # Server settings only. Next also had a "playback" section (engine, auto-switching, transcode preference...)
     # that the unified player doesn't read: removed (ADR 001). A stored value from Next is ignored on read.
     runtime: Runtime = Runtime()
+    delivery: Delivery = Delivery()
 
 
 RESTART_REQUIRED = {"runtime.worker_concurrency"}
@@ -43,7 +52,7 @@ async def reset() -> Advanced:
     return Advanced()
 
 
-SECTIONS = {"runtime": Runtime}
+SECTIONS = {"runtime": Runtime, "delivery": Delivery}
 
 # Labels and tooltips for the admin panel. Ranges, defaults and choices come from the pydantic models themselves
 # (see field_metadata), so the client mirrors the server's validation without a second copy of the numbers.
@@ -51,6 +60,8 @@ META: dict[str, tuple[str, str]] = {
     "runtime.api_concurrency": ("API request concurrency", "Outbound provider and indexer requests in flight per API process. Lower is gentler on a 1 vCPU server."),
     "runtime.worker_concurrency": ("Background worker concurrency", "Parallel jobs in the background worker (catalogue ingest). Read when the worker starts."),
     "runtime.library_sync_minutes": ("Library sync interval", "How often the worker re-reads the provider library, in minutes."),
+    "delivery.relay_fallback": ("Relay video through this server", "When TorBox's link contains your account key, send the video through this server instead of refusing it. Needed for external apps like Infuse. Every byte then passes through the server: a whole film can be several GB of its bandwidth. \"Use .env\" follows TORBOX_RELAY_FALLBACK."),
+    "delivery.direct_ts_segments": ("Direct TorBox segment delivery (experimental)", "Let browsers fetch TorBox HLS .ts segments straight from TorBox's CDN instead of through this server. Saves bandwidth, but those requests skip the invite and device checks: a revoked invite or removed device can keep loading segments it already knows. Off unless you accept that."),
     "runtime.search_ingest_hours": ("Search catalogue refresh", "How often the worker refreshes the local search index from TMDB, in hours."),
 }
 
@@ -91,7 +102,21 @@ async def reset_section(section: str) -> Advanced:
     cur = await get()
     if section == "runtime":
         cur.runtime = Runtime()
+    elif section == "delivery":
+        cur.delivery = Delivery()
     else:
         raise KeyError(section)
     await put(cur)
     return cur
+
+
+async def relay_fallback() -> bool:
+    """Whether /api/media and the HLS relay may send video through this server (admin setting, .env default)."""
+    from .config import cfg
+
+    mode = (await get()).delivery.relay_fallback
+    return cfg.torbox_relay_fallback if mode == "env" else mode == "on"
+
+
+async def direct_segments() -> bool:
+    return (await get()).delivery.direct_ts_segments

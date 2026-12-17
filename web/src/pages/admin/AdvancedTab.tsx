@@ -18,7 +18,7 @@ interface FieldMeta {
   unit?: string;
   restart_required: boolean;
 }
-type Section = "runtime";
+type Section = "runtime" | "delivery";
 type Values = Record<Section, Record<string, unknown>>;
 interface SaveResult extends Values {
   changed: string[];
@@ -27,9 +27,10 @@ interface SaveResult extends Values {
 
 const SECTION_INFO: Record<Section, { title: string; hint: string }> = {
   runtime: { title: "Server runtime", hint: "How hard the server works on your behalf. Lower values suit a small (1 vCPU / 2 GB) server." },
+  delivery: { title: "Video delivery", hint: "How video reaches viewers. Relaying through this server uses its bandwidth; a NAS or small VPS may not keep up with several viewers." },
 };
 
-const CHOICE_LABELS: Record<string, string> = {};
+const CHOICE_LABELS: Record<string, string> = { env: "Use .env (TORBOX_RELAY_FALLBACK)", on: "On", off: "Off" };
 
 function validate(f: FieldMeta, v: unknown): string | null {
   if (f.type === "int" || f.type === "float") {
@@ -106,7 +107,7 @@ export default function AdvancedTab() {
     Promise.all([admin<{ sections: Record<Section, FieldMeta[]> }>("/advanced/meta"), admin<Values>("/advanced")])
       .then(([m, v]) => {
         setMeta(m.sections);
-        const clean = { runtime: v.runtime };
+        const clean = { runtime: v.runtime, delivery: v.delivery };
         setVals(clean);
         setSaved(clean);
       })
@@ -128,7 +129,7 @@ export default function AdvancedTab() {
   const hasErrors = Object.keys(errors).length > 0;
 
   const apply = (r: SaveResult, what: string) => {
-    const clean = { runtime: r.runtime };
+    const clean = { runtime: r.runtime, delivery: r.delivery };
     setVals(clean);
     setSaved(clean);
     const restart = r.restart_required.length

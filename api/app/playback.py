@@ -10,7 +10,7 @@ from .config import cfg
 
 from .adult import is_adult
 from .language import english_track
-from . import library, security, settings_store as store
+from . import advanced, cachekeys, library, security, settings_store as store
 from .providers import registry
 from .providers.errors import ProviderError, ProviderNotCached
 from .rds import redis
@@ -136,12 +136,12 @@ async def play(
 
     if mode == "direct":
         # Resolve once for the viewer's nearest CDN. Never send account credentials to the player.
-        ck = f"play:cdn:v2:{item['id']}:{f['id']}:{ip}"
+        ck = cachekeys.torbox_cdn(item["id"], f["id"], ip)
         url = await redis.get(ck)
         if not url:
             url = await registry.call(tb, "download_url", item["id"], f["id"], ip or None)
             await redis.setex(ck, 480, url)
-        proxy = f"/api/media/{security.sign_media(item['id'], f['id'], link_id, device_id)}" if cfg.torbox_relay_fallback else None
+        proxy = f"/api/media/{security.sign_media(item['id'], f['id'], link_id, device_id)}" if await advanced.relay_fallback() else None
         if await tb.embeds_secret(url):
             if not proxy:
                 raise _err(409, "DIRECT_LINK_UNAVAILABLE",
@@ -185,7 +185,7 @@ async def play(
 
 
 async def _hls_relay(url: str, link_id: int, device_id: int) -> str:
-    if not cfg.torbox_relay_fallback:
+    if not await advanced.relay_fallback():
         raise _err(409, "MEDIA_RELAY_DISABLED", "This stream requires server relay. Choose another source to stream directly from TorBox.")
     pid = security.new_token()[:24]
     await redis.setex(f"hlsproxy:{pid}", 6 * 3600, json.dumps({"url": url, "link": link_id, "device": device_id}))
