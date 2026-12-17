@@ -197,7 +197,7 @@ async def _play_other(p, item: dict, f: dict, base: dict, info_hash: str, mode: 
     """Any provider other than TorBox. Same response shape as TorBox's, plus "provider"."""
     from .providers import media
 
-    base = {**base, "provider": p.name}
+    base = {**base, "provider": p.name, "transcodes": p.supports("transcoding")}
     if mode == "direct":
         ck = f"pv:dl:{p.name}:{item['id']}:{f['id']}"
         raw = await redis.get(ck)
