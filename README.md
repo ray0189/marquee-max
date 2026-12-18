@@ -1,23 +1,70 @@
+<div align="center">
+
 # Marquee Max
 
-The active Marquee project. The `main` branch is the preferred installation baseline and includes the Direct CDN HLS implementation tested on the NAS with physical iPhone and desktop Chromium playback.
+**Your own private, invite-only streaming site, powered by your debrid account.**
 
-## Current playback baseline
+Netflix-style browsing, instant playback in any browser, or hand-off to Infuse, VidHub, VLC and more.
+No accounts, no passwords: friends get a personal invite link.
 
-TorBox HLS output is played in the browser, with eligible CDN media segments delivered directly to the viewer while Marquee handles authentication and playlists. No NAS-side video transcoding is required. The current implementation forces HLS as an experimental diagnostic; automatic fallback, output quality/HDR, cross-device coverage and security validation remain outstanding. See [the experiment report](docs/DIRECT-CDN-HLS-EXPERIMENT.md) before production use.
+<img src="docs/screenshots/home.jpg" alt="Marquee Max home page" width="100%">
+
+</div>
+
+## A look around
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/films.jpg" alt="Browse films by genre, popularity or rating"><br><sub><b>Browse.</b> Films and series by popularity, trending, rating or genre.</sub></td>
+    <td width="50%"><img src="docs/screenshots/title.jpg" alt="Title page"><br><sub><b>Every title.</b> Artwork, details and one-tap Play, with the best cached source picked for you.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/series.jpg" alt="Series page with episodes"><br><sub><b>Series.</b> Seasons and episodes, with Play picking up the next one.</sub></td>
+    <td width="50%"><img src="docs/screenshots/settings.jpg" alt="Player settings"><br><sub><b>Your player.</b> Watch in the browser or an installed app, saved per device.</sub></td>
+  </tr>
+</table>
+
+### On your phone
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/mobile-home.jpg" alt="Home on a phone"></td>
+    <td width="33%"><img src="docs/screenshots/mobile-title.jpg" alt="Title on a phone"></td>
+    <td width="33%"><img src="docs/screenshots/mobile-chooser.jpg" alt="Choosing a player on first play"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Home with Continue watching</sub></td>
+    <td align="center"><sub>Title details</sub></td>
+    <td align="center"><sub>First Play: pick how to watch</sub></td>
+  </tr>
+</table>
+
+## Highlights
+
+- **Invite-only.** Each friend gets a personal link; revoke a link or sign out a device at any time.
+- **Plays almost anything in the browser.** Direct play when the browser can, in-browser repackaging (with AC-3/DTS/TrueHD audio) when it can't, and the provider's transcode only as a last resort, never because of a slow connection.
+- **Or in your favourite app.** Infuse and VidHub resume where you left off and save your place; other apps ask where you stopped when you come back.
+- **Six providers.** TorBox, Real-Debrid, AllDebrid, Premiumize, Debrid-Link and Offcloud.
+- **Continue watching, audio and subtitles, search,** and a private admin panel with monitoring, encrypted backups and delivery settings.
+- **Runs anywhere Docker does:** a Mac, a NAS or a small VPS, online through a Cloudflare Tunnel.
+
+## Get it
 
 ```sh
 git clone --branch main https://github.com/ray0189/marquee-max.git
 cd marquee-max
 ```
 
-Earlier Marquee and Nuvio variants are superseded as development targets; their history is retained.
+This is the only maintained version of Marquee.
+
+## How playback works
 
 - **Unified foundation:** catalogue, invites, device sessions, audio/subtitles, continue watching, administration, monitoring, encrypted backups and migration.
 - **Fusion provider support:** TorBox, Real-Debrid, AllDebrid, Premiumize, Debrid-Link and Offcloud adapters, with their mocked HTTP tests. Optional providers require their own accounts and configuration.
 - **Main browser audio selection:** shared language and commentary scoring extracted into a reusable module, with Unified’s device-side remux and AC-3/DTS/TrueHD decoding. Experimental MME/Movi engines are not enabled; their documented device/HDR gaps are not solved by combining them.
 - **Max fixes:** compatible MP4 starts directly without forced index downloads; same-file remux recovery retains position; a changing hero list cannot select an out-of-range title.
-- **Direct TorBox transport:** viewer-specific CDN resolution and cached URLs, with no speculative transcode. This installation enables `TORBOX_RELAY_FALLBACK=true` in `.env`: links containing the account key stay on the server and play through a signed relay URL. Safe links still stream directly. Relayed video uses NAS/VPS bandwidth. Restart the API and worker after changing this setting; installations without this override keep relay disabled by default.
+- **Choosing HLS or the file:** a link that is safe for the browser plays the file; a TorBox link the server would have to relay starts on TorBox's HLS and falls back to the file if that fails, keeping position and audio. HLS is only requested from providers that can transcode (`web/src/lib/route.ts`).
+- **Direct TorBox transport:** viewer-specific CDN resolution and cached URLs, with no speculative transcode. Links containing the account key stay on the server and play through a signed relay URL when relay is allowed (Admin → Advanced → Video delivery, defaulting to `TORBOX_RELAY_FALLBACK` in `.env`). Safe links still stream directly. Relayed video uses NAS/VPS bandwidth. Direct delivery of TorBox HLS segments is an opt-in setting there too; see [the experiment report](docs/DIRECT-CDN-HLS-EXPERIMENT.md).
 
 ## Playing in another app
 
@@ -54,7 +101,7 @@ If startup fails, the launcher keeps its error visible so you can copy the messa
 
 On this Mac, open Docker Desktop and double-click `start-mac.command`. It builds and starts a separate `marquee-max` Docker stack, generates internal passwords on first use, preserves existing settings and data, and opens the admin page after startup. Docker Desktop must be running whenever you use the app. To stop it, run `docker compose -p marquee-max stop` from this folder; launch the script again to restart it. Share a viewer invite after configuring the public address in admin for browser testing.
 
-Install Docker with Compose, then run `docker compose up -d --build` from this folder. Open `http://localhost:8081` for private administration, set keys, and create viewer invites. Public viewing uses port 8080. See [setup](docs/SETUP.md), [providers](docs/PROVIDERS.md) and `.env.example`.
+Install Docker with Compose, then run `docker compose -p marquee-max up -d --build` from this folder (always pass `-p marquee-max`: the compose file's default project name is `marquee`, which could collide with an older install). Open `http://localhost:8081` for private administration, set keys, and create viewer invites. Public viewing uses port 8080. See [setup](docs/SETUP.md), [providers](docs/PROVIDERS.md) and `.env.example`.
 
 ## Build and verify
 
