@@ -1,4 +1,5 @@
 import asyncio
+import os
 import json
 import re
 import logging
@@ -72,6 +73,31 @@ async def join(body: JoinReq, request: Request, response: Response, db: AsyncSes
     await audit.record("device_joined", target=f"link:{link.id} device:{dev.id}", actor="viewer", ip=client_ip(request))
     response.set_cookie(COOKIE, token, max_age=MAX_AGE, httponly=True, samesite="lax", secure=is_https(request), path="/")
     return {"ok": True, "label": link.label, "session": token}
+
+
+SPEEDTEST_MAX = 8 * 1024 * 1024
+_NOISE = os.urandom(256 * 1024)  # incompressible, so a proxy can't shrink the test
+
+
+@router.get("/speedtest")
+async def speedtest(bytes: int = 1024 * 1024, link: LinkInfo = Depends(require_link)):
+    """A burst of incompressible bytes for the home page's connection check. Capped in size and per link, so it
+    can't be used to drain the server's bandwidth."""
+    n = max(16 * 1024, min(int(bytes), SPEEDTEST_MAX))
+    try:
+        await limiter.acquire(redis, f"speedtest:{link.id}", 12, 10 * 60 * 1000)
+    except limiter.RateLimited:
+        raise HTTPException(429, {"code": "RATE_LIMITED", "message": "Too many speed tests. Try again in a few minutes."})
+
+    async def gen():
+        left = n
+        while left > 0:
+            chunk = _NOISE[: min(left, len(_NOISE))]
+            left -= len(chunk)
+            yield chunk
+
+    return StreamingResponse(gen(), media_type="application/octet-stream", headers={
+        "Cache-Control": "no-store", "Content-Length": str(n), "Content-Encoding": "identity", "X-Accel-Buffering": "no"})
 
 
 @router.get("/me")

@@ -163,6 +163,8 @@ async def resolve(meta: dict, season: int | None, episode: int | None, ip: str) 
         data = json.loads(hit)
         yield {"type": "streams", "final": True, "items": data["items"], "hidden": data["hidden"], "from_cache": True}
         yield {"type": "done"}
+        # The list outlives the links (2 h vs 8 min): warm the links again, or Play waits on TorBox.
+        _schedule_prewarm(meta, data["items"], season, episode, ip)
         return
 
     pool: dict[str, Candidate] = {}
@@ -218,9 +220,18 @@ async def resolve(meta: dict, season: int | None, episode: int | None, ip: str) 
     yield {"type": "streams", "final": True, "items": items, "hidden": hidden}
     yield {"type": "done"}
 
-    if items:
-        film = (meta.get("title") or "", meta.get("year")) if mt == "movie" else None
-        asyncio.create_task(_prewarm(items[0], season, episode, ip, film))
+    _schedule_prewarm(meta, items, season, episode, ip)
+
+
+PREWARM_TOP = 3  # the viewer usually plays the top source, often the next one or two
+
+
+def _schedule_prewarm(meta: dict, items: list[dict], season: int | None, episode: int | None, ip: str) -> None:
+    if not items:
+        return
+    film = (meta.get("title") or "", meta.get("year")) if meta["type"] == "movie" else None
+    for top in items[:PREWARM_TOP]:
+        asyncio.create_task(_prewarm(top, season, episode, ip, film))
 
 
 async def _prewarm(top: dict, season: int | None, episode: int | None, ip: str, film: tuple[str, int | None] | None = None) -> None:

@@ -48,7 +48,7 @@ export default function Title() {
     api<{ episodes: Episode[] }>(`/api/meta/tv/${tid}/season/${seasonNo}`).then((r) => setEpisodes(r.episodes)).catch(() => setEpisodes([]));
   }, [mt, tid, seasonNo]);
 
-  const streams = useStreams(mt, tid, seasonNo, epNo, !!meta && (mt === "movie" || (seasonNo != null && epNo != null)));
+  const streams = useStreams(mt, tid, seasonNo, epNo, !!meta && (mt === "movie" || (seasonNo != null && epNo != null)), mt === "movie" ? meta?.runtime : null);
 
   const qs = (extra = "") => (mt === "tv" ? `?s=${seasonNo}&e=${epNo}${extra}` : extra ? `?${extra.slice(1)}` : "");
   const playHref = `/watch/${mt}/${tid}${qs()}`;
@@ -148,7 +148,7 @@ export default function Title() {
           <h2 className="mb-1 text-xl font-bold md:text-2xl">Sources</h2>
           {mt === "tv" && <p className="mb-4 text-sm text-bone-mute">For S{seasonNo} · E{epNo}{selectedEp?.name ? ` — ${selectedEp.name}` : ""}</p>}
           <div className="mt-4 max-w-4xl">
-            <StreamList state={streams} onPick={pick} />
+            <StreamList state={streams} onPick={pick} runtime={mt === "movie" ? meta?.runtime : null} />
           </div>
         </section>
 

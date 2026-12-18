@@ -1,6 +1,7 @@
 import { Loader2, Zap } from "lucide-react";
 import { canDirectPlay, playPath } from "../lib/compat";
 import { fmtSize, releaseTags, resLabel } from "../lib/format";
+import { currentMbps, fileMbps, fit } from "../lib/speed";
 import { appFor, playerChoice } from "../lib/players";
 import type { StreamsState } from "../lib/useStreams";
 import type { StreamItem } from "../types";
@@ -10,9 +11,12 @@ interface Props {
   onPick: (item: StreamItem) => void;
   activeHash?: string | null;
   compact?: boolean;
+  /** Film length in minutes: with the measured connection speed, flags sources too heavy to play smoothly. */
+  runtime?: number | null;
 }
 
-export function StreamList({ state, onPick, activeHash, compact }: Props) {
+export function StreamList({ state, onPick, activeHash, compact, runtime }: Props) {
+  const link = currentMbps();
   const { items, final, hidden, error, warning, indexers } = state;
   const app = appFor(playerChoice()); // plays the original file, whatever this browser can decode
   return (
@@ -80,6 +84,14 @@ export function StreamList({ state, onPick, activeHash, compact }: Props) {
                 </div>
                 <div className="hidden shrink-0 text-right sm:block">
                   <div className="text-sm font-semibold text-bone">{fmtSize(it.size)}</div>
+                  {(() => {
+                    const f = fit(it.size, runtime, link);
+                    return f === "too-heavy" || f === "tight" ? (
+                      <div className="text-xs text-amber" title={`About ${Math.round(fileMbps(it.size, runtime ?? 0))} Mbps; your connection measured ${Math.round(link ?? 0)} Mbps`}>
+                        {f === "too-heavy" ? "Too heavy for your connection" : "May buffer on your connection"}
+                      </div>
+                    ) : null;
+                  })()}
                   <div className={`text-xs ${app || playPath(it.release) !== "hls" ? "text-moss" : "text-bone-mute"}`} title={app || direct.ok ? undefined : direct.reason}>
                     {app ? (app.link && app.id !== "choose" ? `Plays in ${app.name}` : "Original file") : direct.ok ? "Plays directly" : playPath(it.release) === "remux" ? "Instant · browser remux" : "Converted by TorBox"}
                   </div>

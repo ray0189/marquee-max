@@ -7,6 +7,8 @@ import { Row } from "../components/Row";
 import { epLabel, fmtTime } from "../lib/format";
 import type { Card, HistoryItem } from "../types";
 import { fadeIn } from "../lib/fade";
+import { measureSpeed } from "../lib/speed";
+import { warmStreams } from "../lib/warm";
 
 interface HomeData {
   hero: Card[];
@@ -46,7 +48,21 @@ export default function Home() {
   useEffect(() => {
     api<HomeData>("/api/home").then(setData).catch((e) => e instanceof ApiError && setError(e));
     api<HistoryItem[]>("/api/history").then(setCont).catch(() => undefined);
+    // Baseline connection check once the page has settled: sources, buffering and HLS start quality use it.
+    const t = setTimeout(() => void measureSpeed(), 800);
+    return () => clearTimeout(t);
   }, []);
+
+  // What the viewer is most likely to press next: have its sources and links ready before they do.
+  useEffect(() => {
+    if (!data && !cont.length) return;
+    const t = setTimeout(() => {
+      for (const h of cont.slice(0, 3)) warmStreams(h.type, h.id, h.season, h.episode);
+      const top = data?.hero[0];
+      if (top && top.type === "movie") warmStreams("movie", top.id);
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [data, cont]);
 
   if (error) {
     return (

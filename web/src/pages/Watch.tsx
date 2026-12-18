@@ -36,7 +36,7 @@ export default function Watch() {
     setPlayer(c);
   };
 
-  const streams = useStreams(mt, tid, season, episode, mt === "movie" || (season != null && episode != null));
+  const streams = useStreams(mt, tid, season, episode, mt === "movie" || (season != null && episode != null), mt === "movie" ? meta?.runtime : null);
 
   useEffect(() => {
     api<Meta>(`/api/meta/${mt}/${tid}`).then(setMeta).catch(() => nav("/", { replace: true }));
@@ -188,7 +188,7 @@ export default function Watch() {
           </div>
           <div className="flex-1 overflow-y-auto px-4 pb-8">
             {failed && <div className="mb-4 rounded-xl border border-ember/30 bg-ember/10 p-3 text-sm text-ember">{failed}</div>}
-            <StreamList state={streams} onPick={pick} activeHash={hash} compact />
+            <StreamList state={streams} onPick={pick} activeHash={hash} compact runtime={mt === "movie" ? meta?.runtime : null} />
           </div>
         </aside>
       </main>

@@ -11,6 +11,7 @@ import type { Conversion, Input, InputAudioTrack } from "mediabunny";
 import { device, isManagedMse, lowMemory, msConstructor } from "./device";
 import { foldProcess, needsFold } from "./downmix";
 import { bufferTarget, conversionStep } from "./bufferPolicy";
+import { currentMbps, linkSqueeze } from "./speed";
 
 export class RemuxUnsupported extends Error {}
 
@@ -513,7 +514,8 @@ export class RemuxSession {
   }
 
   private aheadTarget(l: Lane): number {
-    return bufferTarget(l.rate, memBudget(), l.squeeze);
+    // Dynamic buffering: a link barely faster than the file holds the most; one with headroom holds less.
+    return bufferTarget(l.rate, memBudget(), l.squeeze * linkSqueeze(currentMbps(), l.rate));
   }
 
   /** Convert in growing steps, pausing while enough is buffered ahead of the playhead. */

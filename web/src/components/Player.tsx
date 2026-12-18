@@ -12,6 +12,7 @@ import { HlsWarmer } from "../lib/hlsWarm";
 import { classify, NET_RETRIES, nextStep, retryDelayMs, SourceUnreachable, type FailureKind } from "../lib/failure";
 import { planFile, type Plan, type Stage } from "../lib/plan";
 import { prefs, setPrefs } from "../lib/prefs";
+import { currentMbps, hlsTuning } from "../lib/speed";
 import { afterHlsFailure, afterHlsStartError, canTranscode, HLS_RETRIES, startRoute, type StartRoute } from "../lib/route";
 import { audioScore, RemuxSession, remuxSupported, warmRemux } from "../lib/remux";
 import { PlayerControls, type AudioOption } from "./PlayerControls";
@@ -650,7 +651,7 @@ export function Player(p: Props) {
                 provider.library = () => import("hls.js");
                 // Buffer two minutes ahead (up to ten when the stream is light), capped in bytes so phones stay within
                 // their memory; hls.js trims to fit by itself. Safari plays HLS natively and buffers on its own.
-                provider.config = { maxBufferLength: 120, maxMaxBufferLength: 600, maxBufferSize: (lowMemory() ? 60 : 200) * 1000 * 1000, backBufferLength: 30, enableWorker: true, capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: 6, nudgeMaxRetry: 8 };
+                provider.config = { ...hlsTuning(currentMbps()), maxMaxBufferLength: 600, maxBufferSize: (lowMemory() ? 60 : 200) * 1000 * 1000, backBufferLength: 30, enableWorker: true, capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: 6, nudgeMaxRetry: 8 };
               }
             }}
             onLoadedMetadata={() => {

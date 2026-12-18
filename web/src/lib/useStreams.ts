@@ -16,7 +16,7 @@ export interface StreamsState {
 const EMPTY: StreamsState = { items: [], hidden: 0, final: false, error: null, warning: null, indexers: [] };
 
 /** Live source list for a title or episode, streamed over SSE so results appear as indexers answer. */
-export function useStreams(type: MediaType, id: number, season?: number | null, episode?: number | null, enabled = true): StreamsState {
+export function useStreams(type: MediaType, id: number, season?: number | null, episode?: number | null, enabled = true, runtimeMin?: number | null): StreamsState {
   const [state, setState] = useState<StreamsState>(EMPTY);
 
   useEffect(() => {
@@ -63,5 +63,5 @@ export function useStreams(type: MediaType, id: number, season?: number | null, 
 
   // Other apps play every format, so they keep the server's order (the admin's quality settings).
   const external = !!appFor(playerChoice());
-  return useMemo(() => (external ? state : { ...state, items: rankForBrowser(state.items) }), [state, external]);
+  return useMemo(() => (external ? state : { ...state, items: rankForBrowser(state.items, runtimeMin) }), [state, external, runtimeMin]);
 }
