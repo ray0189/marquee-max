@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../device", () => ({ device: () => ({ kind: "desktop", maxRes: 1080, saveData: false }) }));
+vi.mock("../speed", () => ({ currentMbps: () => null }));
 vi.mock("../compat", () => ({ isWebKit: () => false, playPath: () => "direct" }));
 import { dropPreload, parseSegments, piecesFor, preloadHls, preloadLoader, takePreload } from "../preload";
 import type { StreamItem } from "../../types";
