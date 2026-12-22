@@ -3,7 +3,7 @@
 // whether to do it at all (its setting, TorBox's limits); a "no" simply means Play does the work itself.
 import { post } from "../api";
 import type { MediaType, PlayResult, StreamItem } from "../types";
-import { isWebKit } from "./compat";
+import { isWebKit, playPath } from "./compat";
 import { device } from "./device";
 import { dropPreload, preloadHls, releasePreload } from "./preload";
 import { currentMbps } from "./speed";
@@ -47,9 +47,22 @@ const live = (e: Entry | undefined) => (e && Date.now() - e.at < PREPARED_TTL_MS
 /** The source prepared for this title, if any: the watch page plays that one instead of choosing again. */
 export const preparedHash = (t: Target): string | null => live(ready.get(keyOf(t)))?.hash ?? null;
 
-/** Prepare one source. `at` is where it will start, in seconds. Only a cached source is worth asking about. */
-export function prepareSource(t: Target, item: StreamItem | undefined, at: number): void {
-  if (!item?.cached || device().saveData) return;
+/**
+ * How long to wait before preparing the best source so far. The whole search can take 10 seconds or more; one that is
+ * cached and plays anywhere is good enough after a moment, as it is when Play is pressed (pages/Watch.tsx).
+ */
+export function prepareDelay(top: StreamItem, final: boolean): number {
+  if (final) return 1000;
+  return top.cached && playPath(top.release) !== "hls" ? 1200 : 4000;
+}
+
+/**
+ * Prepare the best source; if TorBox can't stream that one, the next cached one, so a bad source is found before Play
+ * rather than after. `at` is where it will start, in seconds. Only cached sources are worth asking about.
+ */
+export function prepareSource(t: Target, items: StreamItem[], at: number): void {
+  const [item, ...rest] = items.filter((i) => i.cached).slice(0, 2);
+  if (!item || device().saveData) return;
   const key = keyOf(t);
   const have = live(ready.get(key));
   if (have?.hash === item.hash) {
@@ -66,7 +79,10 @@ export function prepareSource(t: Target, item: StreamItem | undefined, at: numbe
   void result.then((r) => {
     if (ready.get(key) !== entry) return;
     if (r) void load(key, r, at);
-    else ready.delete(key);
+    else {
+      ready.delete(key);
+      if (rest.length) prepareSource(t, rest, at);
+    }
   });
 }
 

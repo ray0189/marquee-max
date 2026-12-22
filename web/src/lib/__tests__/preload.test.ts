@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../device", () => ({ device: () => ({ kind: "desktop", maxRes: 1080, saveData: false }) }));
+vi.mock("../compat", () => ({ isWebKit: () => false, playPath: () => "direct" }));
 import { dropPreload, parseSegments, piecesFor, preloadHls, preloadLoader, takePreload } from "../preload";
-import { heightFor } from "../prepare";
+import type { StreamItem } from "../../types";
+import { heightFor, prepareDelay, preparedHash, prepareSource } from "../prepare";
 import { afterHlsFailure, hlsStartLimitMs, nextSource } from "../route";
 
 const LIST = "#EXTM3U\n#EXTINF:5.0,\nhttps://cdn.example/a/0.ts\n#EXTINF:5.0,\n1.ts\n#EXTINF:4.5,\n2.ts\n#EXT-X-ENDLIST\n";
@@ -118,5 +121,28 @@ describe("when only TorBox's stream is allowed", () => {
     expect(nextSource(items, new Set(["a"]))?.hash).toBe("c");
     expect(nextSource(items, new Set(["a", "c"]))).toBeNull();
     expect(nextSource(items, new Set(["w", "x", "y", "z"]))).toBeNull();
+  });
+});
+
+describe("when to prepare", () => {
+  const it2 = (cached: boolean, codec: string) => ({ hash: "a", cached, release: { codec, resolution: 1080, container: "mp4", audio: ["aac"], hdr: [], flags: [], source: "web-dl" } }) as unknown as StreamItem;
+  it("doesn't wait for the whole search when a good source is there", () => {
+    expect(prepareDelay(it2(true, "avc"), false)).toBe(1200);
+    expect(prepareDelay(it2(false, "avc"), false)).toBe(4000);
+    expect(prepareDelay(it2(false, "avc"), true)).toBe(1000);
+  });
+  it("prepares the next cached source when the first is refused", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("location", { href: "https://site.example/", origin: "https://site.example" });
+    vi.stubGlobal("fetch", async (_u: string, o: { body: string }) => {
+      const h = JSON.parse(o.body).hash;
+      asked.push(h);
+      return new Response(JSON.stringify({ result: h === "c" ? { mode: "direct", url: "x" } : null }), { headers: { "content-type": "application/json" } });
+    });
+    const t = { type: "movie" as const, id: 77 };
+    prepareSource(t, [{ ...it2(true, "avc"), hash: "a" }, { ...it2(false, "avc"), hash: "b" }, { ...it2(true, "avc"), hash: "c" }, { ...it2(true, "avc"), hash: "d" }], 0);
+    await vi.waitFor(() => expect(preparedHash(t)).toBe("c"));
+    expect(asked).toEqual(["a", "c"]);
+    vi.unstubAllGlobals();
   });
 });

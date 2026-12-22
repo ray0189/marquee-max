@@ -7,7 +7,7 @@ import { Row } from "../components/Row";
 import { StreamList } from "../components/StreamList";
 import { fmtRuntime, fmtTime } from "../lib/format";
 import { appFor, playerChoice } from "../lib/players";
-import { prepareSource } from "../lib/prepare";
+import { prepareDelay, preparedHash, prepareSource } from "../lib/prepare";
 import { useStreams } from "../lib/useStreams";
 import type { Episode, HistoryItem, MediaType, Meta, StreamItem } from "../types";
 import { fadeIn } from "../lib/fade";
@@ -56,16 +56,17 @@ export default function Title() {
   const playHref = `/watch/${mt}/${tid}${qs()}`;
   const resumeable = hist && hist.duration > 0 && hist.position > 30 && hist.position / hist.duration < 0.94 && (mt === "movie" || (hist.season === seasonNo && hist.episode === epNo));
 
-  // Stayed on the page for a second with the list complete: get the top source ready, at the place Play will start.
-  const top = streams.final ? streams.items[0] : undefined;
+  // Stayed on the page for a moment with a good source found: get it ready, at the place Play will start.
+  const top = streams.items[0];
   const startAt = resumeable ? hist!.position : 0;
   useEffect(() => {
     if (!top || appFor(playerChoice())) return;
     const target = { type: mt, id: tid, season: mt === "tv" ? seasonNo : null, episode: mt === "tv" ? epNo : null };
-    const t = setTimeout(() => prepareSource(target, top, startAt), 1000);
+    // A better source found later doesn't replace one already made ready: starting at once is worth more.
+    const t = setTimeout(() => preparedHash(target) || prepareSource(target, streams.items, startAt), prepareDelay(top, streams.final));
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [top?.hash, mt, tid, seasonNo, epNo, startAt]);
+  }, [top?.hash, streams.final, mt, tid, seasonNo, epNo, startAt]);
 
   const pick = (it: StreamItem) => nav(`/watch/${mt}/${tid}${qs(`&h=${it.hash}`)}`);
   const selectedEp = useMemo(() => episodes?.find((e) => e.number === epNo), [episodes, epNo]);

@@ -64,7 +64,7 @@ export default function Home() {
       // The first of Continue watching is the likeliest press of all: its stream is made ready too, at its place.
       cont.slice(0, 3).forEach((h, i) =>
         warmStreams(h.type, h.id, h.season, h.episode, (items) => {
-          if (i === 0 && !gone && !appFor(playerChoice())) prepareSource(h, rankForBrowser(items)[0], h.position);
+          if (i === 0 && !gone && !appFor(playerChoice())) prepareSource(h, rankForBrowser(items), h.position);
         }),
       );
       const top = data?.hero[0];

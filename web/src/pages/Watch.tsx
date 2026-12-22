@@ -113,7 +113,7 @@ export default function Watch() {
   // Near the end of an episode: find the next one's sources and get its stream ready.
   const onNearEnd = useCallback(() => {
     if (!next || app) return;
-    warmStreams("tv", tid, next.season, next.episode, (items) => prepareSource({ type: "tv", id: tid, ...next }, rankForBrowser(items)[0], 0));
+    warmStreams("tv", tid, next.season, next.episode, (items) => prepareSource({ type: "tv", id: tid, ...next }, rankForBrowser(items), 0));
   }, [next, app, tid]);
 
   const external = hash && meta ? { type: mt, id: tid, season, episode, hash, title: meta.title, poster: meta.poster, backdrop: meta.backdrop } : null;

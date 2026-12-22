@@ -56,7 +56,7 @@ async def run(info_hash: str, season: int | None, episode: int | None, ip: str, 
     except limiter.RateLimited:
         return None
     except (HTTPException, ProviderError) as e:
-        log.info("not prepared: %s", getattr(e, "code", None) or type(e).__name__)
+        log.info("not prepared: %s %s", getattr(e, "code", None) or type(e).__name__, getattr(e, "status", None) or getattr(e, "status_code", ""))
         return None
     finally:
         await redis.delete(busy)
