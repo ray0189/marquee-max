@@ -87,7 +87,7 @@ export function ExternalPlayer({ app, item, year, runtime, resume, onFail, onBro
   }, [type, id, season, episode, runtime]);
 
   const prepare = useCallback(async () => {
-    const res = await post<PlayResult>("/api/play", { media_type: type, tmdb_id: id, hash, season, episode, mode: "direct" });
+    const res = await post<PlayResult>("/api/play", { media_type: type, tmdb_id: id, hash, season, episode, mode: "auto" });
     const minutes = minutesRef.current;
     const url = new URL(res.url, location.origin).href; // the server's relay link is relative
     const name = type === "tv" ? `${title} ${epLabel(season, episode)}` : title;

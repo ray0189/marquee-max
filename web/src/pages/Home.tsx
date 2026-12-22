@@ -8,6 +8,9 @@ import { epLabel, fmtTime } from "../lib/format";
 import type { Card, HistoryItem } from "../types";
 import { fadeIn } from "../lib/fade";
 import { measureSpeed } from "../lib/speed";
+import { prepareSource } from "../lib/prepare";
+import { rankForBrowser } from "../lib/rank";
+import { appFor, playerChoice } from "../lib/players";
 import { warmStreams } from "../lib/warm";
 
 interface HomeData {
@@ -56,12 +59,21 @@ export default function Home() {
   // What the viewer is most likely to press next: have its sources and links ready before they do.
   useEffect(() => {
     if (!data && !cont.length) return;
+    let gone = false;
     const t = setTimeout(() => {
-      for (const h of cont.slice(0, 3)) warmStreams(h.type, h.id, h.season, h.episode);
+      // The first of Continue watching is the likeliest press of all: its stream is made ready too, at its place.
+      cont.slice(0, 3).forEach((h, i) =>
+        warmStreams(h.type, h.id, h.season, h.episode, (items) => {
+          if (i === 0 && !gone && !appFor(playerChoice())) prepareSource(h, rankForBrowser(items)[0], h.position);
+        }),
+      );
       const top = data?.hero[0];
       if (top && top.type === "movie") warmStreams("movie", top.id);
     }, 2500);
-    return () => clearTimeout(t);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
   }, [data, cont]);
 
   if (error) {

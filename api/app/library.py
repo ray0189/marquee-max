@@ -95,6 +95,14 @@ async def put_item(item: dict) -> dict | None:
     return slim
 
 
+async def forget(h: str) -> None:
+    """Drop one torrent from the index (it was just removed from the account)."""
+    tid = await redis.hget("lib:hashes", h.lower())
+    await redis.hdel("lib:hashes", h.lower())
+    if tid:
+        await redis.hdel("lib:items", tid)
+
+
 async def match(title: str, year: int | None, media_type: str, season: int | None, episode: int | None) -> list[Candidate]:
     """Find library torrents for a title by name, then confirm the episode inside the pack."""
     raw = await redis.get("lib:names")

@@ -1,4 +1,4 @@
-import { isHLSProvider, MediaPlayer, MediaProvider, Track, type MediaPlayerInstance, type PlayerSrc } from "@vidstack/react";
+import { isHLSProvider, LocalMediaStorage, MediaPlayer, MediaProvider, Track, type HLSProvider, type MediaPlayerInstance, type PlayerSrc } from "@vidstack/react";
 import "@vidstack/react/player/styles/default/theme.css";
 import { AlertTriangle, ArrowLeft, Loader2, SkipForward, VolumeX, X, Zap } from "lucide-react";
 import type { AudioTrack as VAudioTrack } from "@vidstack/react";
@@ -13,7 +13,9 @@ import { classify, NET_RETRIES, nextStep, retryDelayMs, SourceUnreachable, type 
 import { planFile, type Plan, type Stage } from "../lib/plan";
 import { prefs, setPrefs } from "../lib/prefs";
 import { currentMbps, hlsTuning } from "../lib/speed";
-import { afterHlsFailure, afterHlsStartError, canTranscode, HLS_RETRIES, startRoute, type StartRoute } from "../lib/route";
+import { preloadLoader } from "../lib/preload";
+import { takePrepared, usedPrepared, wantedHeight } from "../lib/prepare";
+import { afterHlsFailure, afterHlsStartError, canTranscode, hlsRetriesFor, hlsStartLimitMs, startRoute, type StartRoute } from "../lib/route";
 import { audioScore, RemuxSession, remuxSupported, warmRemux } from "../lib/remux";
 import { PlayerControls, type AudioOption } from "./PlayerControls";
 import type { AudioTrack, MediaType, PlayResult, Release, SubtitleTrack } from "../types";
@@ -34,6 +36,8 @@ interface Props {
   runtime: number | null;
   next: { season: number; episode: number } | null;
   onNext: () => void;
+  /** Called once, about two minutes before the end. */
+  onNearEnd?: () => void;
   onFail: (message: string) => void;
   onBack: () => void;
   actions?: React.ReactNode;
@@ -43,6 +47,25 @@ const prefLang = () => prefs().audioLang;
 const fmtRuntime = (min: number) => (min >= 60 ? `${Math.floor(min / 60)}h ${Math.round(min % 60)}m` : `${Math.round(min)}m`);
 const lang2 = (v?: string) => (v || "").toLowerCase().slice(0, 2);
 const audioLabel = (a: AudioTrack, i: number) => a.title || a.name || (a.language ? a.language.toUpperCase() : `Track ${i + 1}`);
+
+/**
+ * A type no browser claims to play. The player library first draws a plain <source> tag, and Chrome (which now plays HLS
+ * by itself) would start loading the film's opening from it, next to hls.js. The .m3u8 address still selects hls.js.
+ */
+const HLS_JS_ONLY = "application/x-hls-js";
+
+/** Volume, speed and captions are remembered here. The position is not: the server knows it, for every device. */
+class PlayerStorage extends LocalMediaStorage {
+  constructor() {
+    super();
+    this.playerId = "marquee-player";
+  }
+  async getTime() {
+    return null;
+  }
+  async setTime() {}
+}
+const storage = new PlayerStorage();
 
 export function Player(p: Props) {
   const player = useRef<MediaPlayerInstance>(null);
@@ -101,19 +124,34 @@ export function Player(p: Props) {
   const stallInfo = useRef<{ ahead: number; ready: number; net: number } | null>(null);
   const nudges = useRef(0);
   const startedAtPos = useRef(0);
-  const placeNow = () => (lastPos.current > 1 ? lastPos.current : 0) || player.current?.currentTime || resumeAt.current;
+  // Before the first picture there is no "now" but the place this start was aiming for.
+  const placeNow = () => (startedFor.current !== null && !playing.current && resumeAt.current > 5 ? resumeAt.current : 0) || (lastPos.current > 1 ? lastPos.current : 0) || player.current?.currentTime || resumeAt.current;
   const resumed = useRef(false);
   const playing = useRef(false); // has this source produced a frame yet?
   const tried = useRef<Set<Stage>>(new Set());
   const directRes = useRef<PlayResult | null>(null);
   const netRetries = useRef(0); // network retries for this file (reset once it plays again)
   const startedFor = useRef<string | null>(null);
+  const nearEnd = useRef<string | null>(null); // the play whose "nearly over" was already reported
 
   const playReq = useCallback(
-    (mode: "direct" | "hls", audioIndex?: number | null) =>
-      post<PlayResult>("/api/play", { media_type: p.type, tmdb_id: p.id, hash: p.hash, season: p.season, episode: p.episode, mode, audio_index: audioIndex ?? undefined }),
+    (mode: "direct" | "hls" | "auto", audioIndex?: number | null, again = false) =>
+      post<PlayResult>("/api/play", { media_type: p.type, tmdb_id: p.id, hash: p.hash, season: p.season, episode: p.episode, mode, audio_index: audioIndex ?? undefined, max_height: again ? 1080 : wantedHeight(), fresh: again || undefined }),
     [p.type, p.id, p.hash, p.season, p.episode],
   );
+
+  /** The first picture is there. */
+  const started = () => {
+    if (playing.current) return;
+    playing.current = true;
+    setStartMs(Date.now() - t0.current);
+    console.info("[marquee] started", readyRef.current?.mode, `${Date.now() - t0.current}ms`);
+    // Before the first picture a piece that won't load means a bad stream: move on quickly. From here on it means a
+    // shaky connection: be patient.
+    const pr = player.current?.provider ?? null;
+    const retry = isHLSProvider(pr) ? (pr as HLSProvider).instance?.config.fragLoadPolicy.default.errorRetry : null;
+    if (retry) retry.maxNumRetry = 6;
+  };
 
   /** HLS is only requested from TorBox or a provider that says it can transcode; others get a clear message. */
   const noTranscode = (d: PlayResult | null) =>
@@ -197,20 +235,28 @@ export function Player(p: Props) {
       try {
         dropRemux();
         let res: PlayResult | null;
+        setStatus("Preparing the stream…");
+        const target = { type: p.type, id: p.id, season: p.season, episode: p.episode };
+        const first = (await takePrepared(target, p.hash)) ?? (await playReq("auto"));
+        if (cancelled) return;
+        if (first.mode === "hls") {
+          // The server keeps video off itself: TorBox's stream it is, straight from TorBox.
+          route.current = "hls-only";
+          tried.current.add("hls");
+          usedPrepared(target, p.hash);
+          return void setReady(first);
+        }
         if (p.release && !remuxSupported() && playPath(p.release) === "hls") {
           // Old browser that can neither play nor repackage this file: straight to the transcode.
           setStatus("Preparing a transcoded stream…");
-          const direct = await playReq("direct");
+          const direct = first;
           directRes.current = direct;
-          if (cancelled) return;
           if (!canTranscode(direct)) throw noTranscode(direct);
           tried.current.add("hls");
           res = await playReq("hls");
         } else {
-          setStatus("Preparing the stream…");
-          const direct = await playReq("direct");
+          const direct = first;
           directRes.current = direct;
-          if (cancelled) return;
 
           // A TorBox link the server would have to relay (it carries the account key) starts on TorBox's HLS, so a
           // whole film isn't relayed through the server. If that fails, play the file instead (lib/route.ts).
@@ -374,6 +420,14 @@ export function Player(p: Props) {
   // at the same second, twice at most. This is already the transcode; nothing here ever *starts* a transcode.
   const recoverHls = useCallback(
     async (why: string) => {
+      if (route.current === "hls-only" && !navigator.onLine) {
+        // No connection at all: no source would do better. Wait for it, then go on with this one.
+        setStatus("You're offline. The film goes on when the connection is back…");
+        resumeAt.current = placeNow();
+        setReady(null);
+        await new Promise((r) => window.addEventListener("online", r, { once: true }));
+        hlsRetries.current = 0;
+      }
       const next = afterHlsFailure({ retries: hlsRetries.current, route: route.current, hasDirect: !!directRes.current, fellBack: hlsFellBack.current });
       if (next === "file") {
         // TorBox's stream keeps failing: play the file from the same second, in the same language (prefs.audioLang
@@ -407,10 +461,11 @@ export function Player(p: Props) {
       resumed.current = false;
       playing.current = false;
       setReady(null);
-      setStatus(`Reconnecting to the stream (${hlsRetries.current} of ${HLS_RETRIES})…`);
+      setStatus(`Reconnecting to the stream (${hlsRetries.current} of ${hlsRetriesFor(route.current)})…`);
       try {
-        await new Promise((r) => setTimeout(r, 1500 * hlsRetries.current));
-        setReady(await playReq("hls", audio));
+        const only = route.current === "hls-only";
+        await new Promise((r) => setTimeout(r, only ? 300 : 1500 * hlsRetries.current));
+        setReady(await playReq("hls", audio, only)); // hls-only: a new, lighter stream; the old one just failed
       } catch (e) {
         fail(e);
       }
@@ -420,9 +475,18 @@ export function Player(p: Props) {
   );
   useEffect(() => {
     if (ready?.mode !== "hls") return;
-    // TorBox can take a while to produce the first segments of a 4K transcode; give it a minute.
-    const t = window.setTimeout(() => !playing.current && void recoverHls("it didn't start"), 60000);
-    return () => window.clearTimeout(t);
+    // TorBox can take a while to produce the first segments of a 4K transcode (lib/route.ts has the limits).
+    let left = hlsStartLimitMs(route.current) / 1000;
+    const t = window.setInterval(() => {
+      if (playing.current) return window.clearInterval(t);
+      // Paused before the first picture (a phone that wants a tap to start): nothing is wrong, don't count it.
+      if (player.current?.state.paused && player.current.state.canPlay) return;
+      if (--left <= 0) {
+        window.clearInterval(t);
+        void recoverHls("it didn't start");
+      }
+    }, 1000);
+    return () => window.clearInterval(t);
   }, [ready, recoverHls]);
 
   // Never started? Don't leave the viewer staring at a spinner. A remux that keeps receiving data is slow, not
@@ -576,7 +640,7 @@ export function Player(p: Props) {
           <MediaPlayer
             ref={player}
             key={p.hash + ":" + ready.mode + ":" + ready.url.slice(-24)}
-            storage="marquee-player"
+            storage={storage}
             // Where to start: the player applies this once the film can play, and without it re-applied 0:00 over
             // our resume jump, so every resumed film showed its opening seconds first.
             currentTime={ready.mode !== "remux" && resumeAt.current > 5 ? resumeAt.current : 0}
@@ -584,7 +648,7 @@ export function Player(p: Props) {
             keyTarget="document"
             className="h-full w-full"
             title={p.title}
-            src={{ src: ready.url, type: ready.mime } as PlayerSrc}
+            src={{ src: ready.url, type: ready.mode === "hls" && !isWebKit() ? HLS_JS_ONLY : ready.mime } as PlayerSrc}
             crossOrigin={ready.mode === "hls" && !isWebKit() ? "anonymous" : undefined}
             playsInline
             preload="auto" // let the browser buffer as far ahead as it allows (it held only ~10-25 s on "metadata")
@@ -648,10 +712,15 @@ export function Player(p: Props) {
             }}
             onProviderChange={(provider) => {
               if (isHLSProvider(provider)) {
-                provider.library = () => import("hls.js");
+                provider.library = async () => {
+                  const lib = await import("hls.js");
+                  // Pieces fetched before Play was pressed are used instead of downloaded again (lib/preload.ts).
+                  provider.config = { ...provider.config, loader: preloadLoader(lib.default.DefaultConfig.loader) };
+                  return lib;
+                };
                 // Buffer two minutes ahead (up to ten when the stream is light), capped in bytes so phones stay within
                 // their memory; hls.js trims to fit by itself. Safari plays HLS natively and buffers on its own.
-                provider.config = { ...hlsTuning(currentMbps()), maxMaxBufferLength: 600, maxBufferSize: (lowMemory() ? 60 : 200) * 1000 * 1000, backBufferLength: 30, enableWorker: true, capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: 6, nudgeMaxRetry: 8 };
+                provider.config = { ...(resumeAt.current > 5 ? { startPosition: resumeAt.current } : {}), ...hlsTuning(currentMbps()), maxMaxBufferLength: 600, maxBufferSize: (lowMemory() ? 60 : 200) * 1000 * 1000, backBufferLength: 30, enableWorker: true, capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: route.current === "hls-only" ? 1 : 6 /* raised once it plays: started() */, nudgeMaxRetry: 8 };
               }
             }}
             onLoadedMetadata={() => {
@@ -671,19 +740,24 @@ export function Player(p: Props) {
                 if (ready.mode !== "hls" && p.runtime && isFinite(d) && d > 60 && d / 60 < p.runtime * 0.7) {
                   setMismatch(`This file runs ${fmtRuntime(d / 60)}, but the film is ${fmtRuntime(p.runtime)}. It may be a different film with the same name.`);
                 }
-                setStartMs(Date.now() - t0.current);
-                console.info("[marquee] started", ready.mode, `${Date.now() - t0.current}ms`);
               }
-              playing.current = true;
+              // For HLS "can play" only means the playlist arrived: it has started once there is a picture (onLoadedData).
+              if (ready.mode !== "hls") started();
               const pl = player.current;
               if (pl && !resumed.current && resumeAt.current > 5) pl.currentTime = resumeAt.current;
               resumed.current = true;
             }}
+            onLoadedData={() => ready.mode === "hls" && started()}
             onSeeking={(t) => {
               if (t > 1) lastPos.current = t; // a deliberate jump is where the viewer is, even before data arrives
             }}
             onTimeUpdate={({ currentTime }) => {
               const pl = player.current;
+              // The clock can run on an HLS stream none of whose pieces load: that isn't progress.
+              if (ready.mode === "hls" && !playing.current) {
+                if (!videoRef.current?.videoWidth || videoRef.current.readyState < 2) return;
+                started();
+              }
               // Direct play of a file whose audio this browser can't decode plays silently with no error.
               // Chromium counts decoded audio bytes: none after a few seconds means switch to the remux, which
               // converts the audio, at the same second.
@@ -713,6 +787,10 @@ export function Player(p: Props) {
               }
               const d = player.current?.duration ?? 0;
               if (p.next && d > 300) setShowNext(d - currentTime < 40);
+              if (p.next && d > 300 && d - currentTime < 120 && nearEnd.current !== startedFor.current) {
+                nearEnd.current = startedFor.current;
+                p.onNearEnd?.();
+              }
             }}
             onAudioTracksChange={() => {
               const list = (player.current?.audioTracks ? Array.from(player.current.audioTracks as Iterable<VAudioTrack>) : []).map((t) => ({ label: t.label, lang: t.language ?? "", selected: t.selected }));

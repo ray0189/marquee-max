@@ -49,7 +49,13 @@ class TorBox(Provider):
     async def add(self, info_hash: str, cached_only: bool = True) -> dict | None:
         if cached_only and not (await tb.cached_status([info_hash])).get(info_hash.lower(), False):
             raise ProviderNotCached("NOT_CACHED", "Not cached on TorBox", provider=self.name)
-        created = await tb.create_torrent(info_hash)
+        try:
+            created = await tb.create_torrent(info_hash, only_if_cached=cached_only)
+        except tb.TorBoxError as e:
+            if e.code == "DOWNLOAD_NOT_CACHED":  # the cached answer above can be a few hours old
+                await redis.set(f"cached:{info_hash.lower()}", "0", ex=20 * 60)
+                raise ProviderNotCached("NOT_CACHED", "Not cached on TorBox", provider=self.name) from None
+            raise
         tid = created.get("torrent_id")
         if not tid:
             return None
@@ -73,8 +79,9 @@ class TorBox(Provider):
     async def safe_download_url(self, item_id: Any, file_id: Any, user_ip: str | None = None) -> str:
         return await tb.request_dl(int(item_id), int(file_id), user_ip)
 
-    async def stream(self, item_id: Any, file_id: Any, audio_index: int | None = None, subtitle_index: int | None = None) -> dict:
-        return tb.normalize_stream(await tb.create_stream(int(item_id), int(file_id), audio_index, subtitle_index))
+    async def stream(self, item_id: Any, file_id: Any, audio_index: int | None = None, subtitle_index: int | None = None,
+                     max_height: int | None = None) -> dict:
+        return tb.normalize_stream(await tb.create_stream(int(item_id), int(file_id), audio_index, subtitle_index, max_height))
 
     async def embeds_secret(self, url: str) -> bool:
         return await tb.embeds_key(url)

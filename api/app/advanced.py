@@ -22,6 +22,9 @@ class Delivery(BaseModel):
     # "env" keeps TORBOX_RELAY_FALLBACK from .env, so an existing install behaves exactly as before.
     relay_fallback: Literal["env", "on", "off"] = "env"
     direct_ts_segments: bool = False  # experimental: browser fetches TorBox .ts segments straight from the CDN
+    # Video never passes through this server: TorBox plays as HLS with every segment fetched from TorBox's CDN, and
+    # all relays refuse video. Overrides both settings above. Off by default: an existing install is unchanged.
+    no_server_video: bool = False
 
 
 class Advanced(BaseModel):
@@ -62,6 +65,7 @@ META: dict[str, tuple[str, str]] = {
     "runtime.library_sync_minutes": ("Library sync interval", "How often the worker re-reads the provider library, in minutes."),
     "delivery.relay_fallback": ("Relay video through this server", "When TorBox's link contains your account key, send the video through this server instead of refusing it. Needed for external apps like Infuse. Every byte then passes through the server: a whole film can be several GB of its bandwidth. \"Use .env\" follows TORBOX_RELAY_FALLBACK."),
     "delivery.direct_ts_segments": ("Direct TorBox segment delivery (experimental)", "Let browsers fetch TorBox HLS .ts segments straight from TorBox's CDN instead of through this server. Saves bandwidth, but those requests skip the invite and device checks: a revoked invite or removed device can keep loading segments it already knows. Off unless you accept that."),
+    "delivery.no_server_video": ("Fast playback: never send video through this server", "Viewers get TorBox's stream straight from TorBox, prepared before they press Play. This server only sends the small playlist, and refuses to relay any video (this overrides the two settings above). TorBox converts the picture to H.264 with stereo sound; external apps get that stream too. A removed device can keep loading a stream it already opened. Needs TorBox Pro."),
     "runtime.search_ingest_hours": ("Search catalogue refresh", "How often the worker refreshes the local search index from TMDB, in hours."),
 }
 
@@ -114,9 +118,17 @@ async def relay_fallback() -> bool:
     """Whether /api/media and the HLS relay may send video through this server (admin setting, .env default)."""
     from .config import cfg
 
-    mode = (await get()).delivery.relay_fallback
+    delivery = (await get()).delivery
+    if delivery.no_server_video:
+        return False
+    mode = delivery.relay_fallback
     return cfg.torbox_relay_fallback if mode == "env" else mode == "on"
 
 
 async def direct_segments() -> bool:
-    return (await get()).delivery.direct_ts_segments
+    d = (await get()).delivery
+    return d.direct_ts_segments or d.no_server_video
+
+
+async def no_server_video() -> bool:
+    return (await get()).delivery.no_server_video

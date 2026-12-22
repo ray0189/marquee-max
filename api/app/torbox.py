@@ -42,6 +42,16 @@ class TorBoxRateLimited(TorBoxError, ProviderRateLimited):
     kind = "rate_limited"  # type: ignore[assignment]
 
 
+PAUSE_KEY = "prep:pause"
+
+
+def _retry_after(value: str | None) -> int:
+    try:
+        return max(5, min(int(float(value or 60)), 3600))
+    except (ValueError, OverflowError):
+        return 60
+
+
 async def _call(
     method: str,
     path: str,
@@ -71,6 +81,8 @@ async def _call(
         headers={"Authorization": f"Bearer {key}"},
     )
     if r.status_code == 429:
+        # Preparing films ahead of time stops for as long as TorBox asks (prepare.py); pressing Play still tries.
+        await redis.set(PAUSE_KEY, "1", ex=_retry_after(r.headers.get("Retry-After")))
         raise TorBoxRateLimited("TORBOX_429", "TorBox is rate limiting this account")
     try:
         body = r.json()
@@ -184,12 +196,22 @@ async def mylist_one(torrent_id: int) -> dict | None:
     return data or None
 
 
-async def create_torrent(info_hash: str) -> dict:
-    """Add by magnet. Must be multipart/form-data; JSON is rejected."""
+async def create_torrent(info_hash: str, only_if_cached: bool = False) -> dict:
+    """Add by magnet. Must be multipart/form-data; JSON is rejected.
+
+    With only_if_cached TorBox refuses anything not already cached, and doesn't count the request against its
+    60-an-hour limit for uncached torrents, so it doesn't use up that budget here either."""
     magnet = f"magnet:?xt=urn:btih:{info_hash}"
     form = {"magnet": (None, magnet), "seed": (None, "1"), "allow_zip": (None, "false")}
-    data = await _call("POST", "/torrents/createtorrent", files=form, add=True)
+    if only_if_cached:
+        form["add_only_if_cached"] = (None, "true")
+    data = await _call("POST", "/torrents/createtorrent", files=form, add=not only_if_cached)
     return data if isinstance(data, dict) else {}
+
+
+async def delete_torrent(torrent_id: int) -> None:
+    """Remove one torrent from the account. Only prepare.cleanup() calls this, for items it added itself."""
+    await _call("POST", "/torrents/controltorrent", json_body={"torrent_id": torrent_id, "operation": "delete"})
 
 
 # --- links & streams -----------------------------------------------------------
@@ -226,8 +248,14 @@ async def request_dl(torrent_id: int, file_id: int, user_ip: str | None) -> str:
     return url
 
 
-async def create_stream(torrent_id: int, file_id: int, audio_index: int | None = None, subtitle_index: int | None = None) -> dict:
+RESOLUTION_INDEX = {720: 4, 1080: 5}  # TorBox's fixed table; it never upscales
+
+
+async def create_stream(torrent_id: int, file_id: int, audio_index: int | None = None, subtitle_index: int | None = None,
+                        max_height: int | None = None) -> dict:
     params: dict[str, Any] = {"id": torrent_id, "file_id": file_id, "type": "torrent"}
+    if max_height in RESOLUTION_INDEX:
+        params["chosen_resolution_index"] = RESOLUTION_INDEX[max_height]
     if audio_index is not None:
         params["chosen_audio_index"] = audio_index
     if subtitle_index is not None:
@@ -238,7 +266,8 @@ async def create_stream(torrent_id: int, file_id: int, audio_index: int | None =
         more = await _call(
             "GET",
             "/stream/getstreamdata",
-            params={"presigned_token": data["presigned_token"], "token": data["token"]},
+            params={"presigned_token": data["presigned_token"], "token": data["token"],
+                    **({"chosen_resolution_index": params["chosen_resolution_index"]} if "chosen_resolution_index" in params else {})},
         )
         if isinstance(more, dict):
             data = {**data, **more}

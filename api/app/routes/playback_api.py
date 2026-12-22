@@ -12,7 +12,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from urllib.parse import urlsplit
 
-from .. import devices
+from .. import advanced, devices
 from ..deps import _link_state
 from ..relay import RelayResponse, media_type, open_upstream, passthrough_headers, range_headers
 from ..providers import media as pmedia, registry
@@ -26,6 +26,8 @@ router = APIRouter()
 async def provider_media(sig: str, request: Request):
     """Stream a provider file through this server with Range passed through. The signed, expiring, device-bound
     handle is the authorisation (issued only by /play to a valid invite link), as for /api/media."""
+    if await advanced.no_server_video():
+        raise HTTPException(409, {"code": "MEDIA_RELAY_DISABLED", "message": "This server doesn't relay video. Press play again."})
     ids = pmedia.read(sig)
     if not ids:
         raise HTTPException(404, {"code": "BAD_MEDIA", "message": "That stream link has expired. Press play again."})

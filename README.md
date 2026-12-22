@@ -79,7 +79,7 @@ Each viewer picks a player under **Settings** (the gear, or their initial on a c
 
 Infuse (8.4.7 or later) and VidHub return to Marquee and save the position. No other app can report it to a web page, so Marquee asks where you stopped when you come back. Link formats and their sources are in `web/src/lib/players.ts`.
 
-Other apps get the original file, never TorBox HLS. If TorBox's link contains the account key, the file goes through the signed server relay, so `TORBOX_RELAY_FALLBACK=true` is needed and the server carries that traffic. Sources keep the admin's quality order; if a 4K remux is too heavy for a viewer's connection, pick a lighter one under Sources.
+With **Fast playback** on (Admin → Advanced → Video delivery), no video goes through this server: browsers and other apps play TorBox's own HLS stream; see [ADR 003](docs/adr/003-fast-playback.md). The rest of this paragraph is for when it is off. Other apps get the original file, never TorBox HLS. If TorBox's link contains the account key, the file goes through the signed server relay, so `TORBOX_RELAY_FALLBACK=true` is needed and the server carries that traffic. Sources keep the admin's quality order; if a 4K remux is too heavy for a viewer's connection, pick a lighter one under Sources.
 
 ## Start
 

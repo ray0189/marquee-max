@@ -1,5 +1,5 @@
 import { ArrowLeft, ListVideo, Settings, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { ExternalPlayer } from "../components/ExternalPlayer";
@@ -9,6 +9,10 @@ import { StreamList } from "../components/StreamList";
 import { epLabel } from "../lib/format";
 import { appFor, BROWSER, playerChoice } from "../lib/players";
 import { setPrefs } from "../lib/prefs";
+import { preparedHash, prepareSource } from "../lib/prepare";
+import { rankForBrowser } from "../lib/rank";
+import { nextSource } from "../lib/route";
+import { warmStreams } from "../lib/warm";
 import { useStreams } from "../lib/useStreams";
 import type { HistoryItem, MediaType, Meta, StreamItem } from "../types";
 import { useBack } from "../lib/back";
@@ -52,6 +56,13 @@ export default function Watch() {
   // No source chosen yet: take the best one once every indexer has answered. If the best so far is cached and
   // plays here without TorBox's transcode, start almost at once; otherwise give slower indexers up to 4 s, since
   // early results are often not the best ones.
+  const target = { type: mt, id: tid, season, episode };
+  useEffect(() => {
+    // Made ready on the page before this one: play exactly that source, without waiting for the list.
+    const h = hash || player === "ask" || app ? null : preparedHash(target);
+    if (h) setSp((q) => new URLSearchParams({ ...Object.fromEntries(q), h }), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hash, mt, tid, season, episode, player, app]);
   useEffect(() => {
     if (hash || !streams.items.length || player === "ask") return; // the best source depends on the player
     const top = streams.items[0];
@@ -69,7 +80,7 @@ export default function Watch() {
     const t = setTimeout(() => setGrace(false), 1500);
     return () => clearTimeout(t);
   }, [hash]);
-  const waitForRelease = !!hash && !found && !streams.final && grace;
+  const waitForRelease = !!hash && !found && !streams.final && grace && preparedHash(target) !== hash;
 
   const next = useMemo(() => {
     if (mt !== "tv" || !meta || season == null || episode == null) return null;
@@ -82,16 +93,35 @@ export default function Watch() {
   }, [mt, meta, season, episode]);
 
   const goNext = useCallback(() => next && nav(`/watch/tv/${tid}?s=${next.season}&e=${next.episode}`, { replace: true }), [next, nav, tid]);
-  const onFail = useCallback((m: string) => {
+  // A source that fails hands over to the next good one by itself, at the same second (the player keeps its place).
+  // Only for the browser player: another app's failure is for the viewer to see.
+  const failedHere = useRef<{ key: string; hashes: Set<string> }>({ key: "", hashes: new Set() });
+  const onFailRef = useRef<(m: string) => void>(() => undefined);
+  const onFail = useCallback((m: string) => onFailRef.current(m), []); // stable: the player restarts when it changes
+  onFailRef.current = (m: string) => {
+    const key = `${mt}:${tid}:${season}:${episode}`;
+    if (failedHere.current.key !== key) failedHere.current = { key, hashes: new Set() };
+    if (hash) failedHere.current.hashes.add(hash);
+    const nxt = hash && !app ? nextSource(streams.items, failedHere.current.hashes) : null;
+    if (nxt) {
+      console.warn("[marquee] source failed; trying the next one", m);
+      return setSp((q) => new URLSearchParams({ ...Object.fromEntries(q), h: nxt.hash }), { replace: true });
+    }
     setFailed(m);
     setDrawer(true);
-  }, []);
+  };
+  // Near the end of an episode: find the next one's sources and get its stream ready.
+  const onNearEnd = useCallback(() => {
+    if (!next || app) return;
+    warmStreams("tv", tid, next.season, next.episode, (items) => prepareSource({ type: "tv", id: tid, ...next }, rankForBrowser(items)[0], 0));
+  }, [next, app, tid]);
 
   const external = hash && meta ? { type: mt, id: tid, season, episode, hash, title: meta.title, poster: meta.poster, backdrop: meta.backdrop } : null;
 
   const pick = (it: StreamItem) => {
     setFailed(null);
     setDrawer(false);
+    failedHere.current.hashes.clear(); // chosen by hand: start over
     setSp((q) => new URLSearchParams({ ...Object.fromEntries(q), h: it.hash }), { replace: true });
   };
 
@@ -155,6 +185,7 @@ export default function Watch() {
             resume={resume}
             next={next}
             onNext={goNext}
+            onNearEnd={onNearEnd}
             onFail={onFail}
             onBack={back}
             actions={sourcesBtn}

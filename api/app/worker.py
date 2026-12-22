@@ -177,12 +177,29 @@ async def migration_loop() -> None:
         await asyncio.sleep(5)
 
 
+async def prepared_loop() -> None:
+    """Hourly: take films that were only prepared, never played, out of the TorBox library again."""
+    from . import prepare
+
+    while True:
+        await asyncio.sleep(3600)
+        if await _paused():
+            continue
+        try:
+            if n := await prepare.cleanup():
+                log.info("removed %d prepared films nobody played", n)
+        except ProviderError as e:
+            log.warning("prepared cleanup skipped: %s", e.code)
+        except Exception:  # noqa: BLE001
+            log.exception("prepared cleanup failed")
+
+
 async def main() -> None:
     global _concurrency
     await init_db()
     _concurrency = (await _runtime()).worker_concurrency  # read once at start (listed in advanced.RESTART_REQUIRED)
     log.info("worker started: ingest concurrency %d", _concurrency)
-    await asyncio.gather(library_loop(), ingest_loop(), heartbeat_loop(), backup_loop(), migration_loop())
+    await asyncio.gather(library_loop(), ingest_loop(), heartbeat_loop(), backup_loop(), migration_loop(), prepared_loop())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,100 @@
+// Get a film ready before Play is pressed: ask the server to make TorBox's stream (POST /api/prepare), then fetch the
+// first pieces at the place it will start. Play then uses the answer instead of asking again. The server decides
+// whether to do it at all (its setting, TorBox's limits); a "no" simply means Play does the work itself.
+import { post } from "../api";
+import type { MediaType, PlayResult, StreamItem } from "../types";
+import { isWebKit } from "./compat";
+import { device } from "./device";
+import { dropPreload, preloadHls, releasePreload } from "./preload";
+import { currentMbps } from "./speed";
+
+export interface Target {
+  type: MediaType;
+  id: number;
+  season?: number | null;
+  episode?: number | null;
+}
+
+const PREPARED_TTL_MS = 45 * 60 * 1000; // the server keeps a stream for an hour
+
+/**
+ * Tallest picture to ask TorBox for: undefined is the original size. A phone can't show more than 1080p, and a slow
+ * connection can't carry TorBox's 4K (it peaks around 30 Mbps). Pure, so it is unit-tested.
+ */
+export function heightFor(kind: string, maxRes: number, linkMbps: number | null, saveData = false): 720 | 1080 | undefined {
+  if (saveData || (linkMbps !== null && linkMbps < 6)) return 720;
+  if (kind === "phone" || maxRes <= 1080 || (linkMbps !== null && linkMbps < 35)) return 1080;
+  return undefined;
+}
+
+export const wantedHeight = () => {
+  const d = device();
+  return heightFor(d.kind, d.maxRes, currentMbps(), d.saveData);
+};
+
+export const keyOf = (t: Target) => `${t.type}:${t.id}:${t.season ?? 0}:${t.episode ?? 0}`;
+
+interface Entry {
+  hash: string;
+  at: number;
+  result: Promise<PlayResult | null>;
+}
+const ready = new Map<string, Entry>();
+let current: string | null = null; // whose first pieces are being kept
+
+const live = (e: Entry | undefined) => (e && Date.now() - e.at < PREPARED_TTL_MS ? e : undefined);
+
+/** The source prepared for this title, if any: the watch page plays that one instead of choosing again. */
+export const preparedHash = (t: Target): string | null => live(ready.get(keyOf(t)))?.hash ?? null;
+
+/** Prepare one source. `at` is where it will start, in seconds. Only a cached source is worth asking about. */
+export function prepareSource(t: Target, item: StreamItem | undefined, at: number): void {
+  if (!item?.cached || device().saveData) return;
+  const key = keyOf(t);
+  const have = live(ready.get(key));
+  if (have?.hash === item.hash) {
+    if (current !== key) void have.result.then((r) => r && load(key, r, at));
+    return;
+  }
+  const result = post<{ result: PlayResult | null }>("/api/prepare", {
+    media_type: t.type, tmdb_id: t.id, hash: item.hash, season: t.season ?? undefined, episode: t.episode ?? undefined, mode: "auto", max_height: wantedHeight(),
+  })
+    .then((r) => r.result)
+    .catch(() => null);
+  const entry: Entry = { hash: item.hash, at: Date.now(), result };
+  ready.set(key, entry);
+  void result.then((r) => {
+    if (ready.get(key) !== entry) return;
+    if (r) void load(key, r, at);
+    else ready.delete(key);
+  });
+}
+
+function load(key: string, r: PlayResult, at: number) {
+  if (r.mode !== "hls") return;
+  current = key;
+  void preloadHls(r.url, at, !isWebKit());
+}
+
+/**
+ * For the player: the prepared answer for exactly this source, or null. It stays available until `usedPrepared`, so a
+ * start that is interrupted and run again still finds it.
+ */
+export async function takePrepared(t: Target, hash: string): Promise<PlayResult | null> {
+  const e = live(ready.get(keyOf(t)));
+  if (e?.hash !== hash) {
+    dropPreload(); // something else is starting: don't compete with it for the connection
+    return null;
+  }
+  return await e.result;
+}
+
+/** The player loaded it: count the play. A later start (after an error, or another day) asks for its own stream. */
+export function usedPrepared(t: Target, hash: string): void {
+  const key = keyOf(t);
+  if (ready.get(key)?.hash !== hash) return;
+  ready.delete(key);
+  current = null;
+  releasePreload(60_000);
+  void post("/api/prepare/used", { hash }).catch(() => undefined);
+}

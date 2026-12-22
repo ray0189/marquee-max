@@ -15,7 +15,8 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import advanced, audit, devices, limiter, playback, resolver, search, subtitles, tmdb, torbox
+from .. import advanced, audit, devices, hls, limiter, playback, prepare, resolver, search, subtitles, tmdb, torbox
+from ..hls import PLAYLIST_MAX as _HLS_PLAYLIST_MAX, rewrite_playlist
 from ..logsafe import public_error
 from ..config import cfg
 from ..providers import registry
@@ -317,33 +318,67 @@ class PlayReq(BaseModel):
     hash: str = Field(pattern=r"^[A-Fa-f0-9]{40}$")
     season: int | None = None
     episode: int | None = None
-    mode: Literal["direct", "hls"] = "direct"
+    mode: Literal["direct", "hls", "auto"] = "direct"
     audio_index: int | None = None
     subtitle_index: int | None = None
+    max_height: Literal[720, 1080] | None = None  # HLS only: a lighter stream for small screens and slow links
+    fresh: bool = False  # HLS only: the last stream broke, make a new one
 
 
-@router.post("/play")
-async def play(body: PlayReq, request: Request, link: LinkInfo = Depends(require_link), db: AsyncSession = Depends(get_db)):
+async def _authorise(body: PlayReq) -> tuple[str, int | None] | None:
+    """Check that this source was listed for this title. Returns the film's (title, year), or None for a series."""
     if body.media_type == "tv" and (body.season is None or body.episode is None):
         raise HTTPException(422, {"code": "EPISODE", "message": "season and episode are required"})
-    t0 = time.monotonic()
-    film = None
     m = await tmdb.meta(body.media_type, body.tmdb_id)
-    if body.media_type == "movie":  # lets a collection pack serve the right film
-        film = (m.get("title") or "", m.get("year"))
     if not await resolver.was_offered(m, body.season, body.episode, body.hash.lower()):
         # Only sources found for this title (by the resolver, or already in the library) may be played: otherwise
         # any viewer could make the server add or stream arbitrary torrents on the owner's account.
         raise HTTPException(403, {"code": "SOURCE_UNKNOWN", "message": "That source wasn't found for this title. Pick one from the list."})
-    t1 = time.monotonic()
-    res = await playback.play(body.hash.lower(), body.season, body.episode, body.mode, client_ip(request), body.audio_index, body.subtitle_index, link.id, film, link.device_id)
-    if (took := time.monotonic() - t0) > 1.5:
-        log.warning("slow play link=%s hash=%s mode=%s total=%.1fs tmdb=%.1fs", link.id, body.hash[:12], body.mode, took, t1 - t0)
+    # The name lets a collection pack serve the right film.
+    return (m.get("title") or "", m.get("year")) if body.media_type == "movie" else None
+
+
+async def _count_play(link: LinkInfo, info_hash: str, db: AsyncSession) -> None:
     now = time.time()
+    await prepare.keep(info_hash)
     await redis.zadd("plays", {f"{link.id}:{now}": now})
     await redis.zremrangebyscore("plays", 0, now - 3600)
     await db.execute(update(Link).where(Link.id == link.id).values(play_count=Link.play_count + 1))
     await db.commit()
+
+
+@router.post("/prepare")
+async def prepare_play(body: PlayReq, request: Request, link: LinkInfo = Depends(require_link)):
+    """Get a film ready before Play is pressed. Same answer as /play in "result", or null when it can't or shouldn't
+    be prepared right now (never an error: Play then does the work itself)."""
+    if not await advanced.no_server_video():
+        return {"result": None}
+    film = await _authorise(body)
+    return {"result": await prepare.run(body.hash.lower(), body.season, body.episode, client_ip(request), link.id, film,
+                                        link.device_id, body.max_height)}
+
+
+class UsedReq(BaseModel):
+    hash: str = Field(pattern=r"^[A-Fa-f0-9]{40}$")
+
+
+@router.post("/prepare/used")
+async def prepared_used(body: UsedReq, link: LinkInfo = Depends(require_link), db: AsyncSession = Depends(get_db)):
+    """A prepared film was played: count it like any play, and keep it in the library."""
+    await _count_play(link, body.hash.lower(), db)
+    return {"ok": True}
+
+
+@router.post("/play")
+async def play(body: PlayReq, request: Request, link: LinkInfo = Depends(require_link), db: AsyncSession = Depends(get_db)):
+    t0 = time.monotonic()
+    film = await _authorise(body)
+    t1 = time.monotonic()
+    res = await playback.play(body.hash.lower(), body.season, body.episode, body.mode, client_ip(request), body.audio_index, body.subtitle_index, link.id, film, link.device_id,
+                              max_height=body.max_height, fresh=body.fresh)
+    if (took := time.monotonic() - t0) > 1.5:
+        log.warning("slow play link=%s hash=%s mode=%s total=%.1fs tmdb=%.1fs", link.id, body.hash[:12], body.mode, took, t1 - t0)
+    await _count_play(link, body.hash.lower(), db)
     return res
 
 
@@ -462,8 +497,11 @@ _SAFE_HLS_PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 async def hls_proxy(pid: str, path: str, request: Request):
     """Transcoded (HLS) stream whose TorBox URL embeds the account key: relay the playlist and segments.
     Relative entries resolve against this route by themselves; absolute ones on the same host are rewritten."""
-    if not await advanced.relay_fallback():
+    playlist_only = await advanced.no_server_video()
+    if not playlist_only and not await advanced.relay_fallback():
         raise HTTPException(409, {"code": "MEDIA_RELAY_DISABLED", "message": "Server video relay is disabled. Press play again for a direct TorBox link."})
+    if playlist_only and not path.endswith(".m3u8"):
+        raise HTTPException(409, {"code": "MEDIA_RELAY_DISABLED", "message": "This server doesn't relay video. Press play again."})
     # Only plain file names under the stream's own folder: no "..", leading slash, backslash or full URL, which
     # could otherwise reach other paths on TorBox's servers with this stream's token.
     if not _SAFE_HLS_PATH.fullmatch(path) or ".." in path or path.startswith("/"):
@@ -476,6 +514,11 @@ async def hls_proxy(pid: str, path: str, request: Request):
         raise HTTPException(401, {"code": "REVOKED", "message": "This invite link is no longer active."})
     if not await devices.device_ok(int(info.get("device") or 0)):
         raise HTTPException(401, {"code": "DEVICE_REMOVED", "message": "This device was signed out."})
+    if playlist_only:
+        out = await hls.playlist(info["url"], path, request.url.query)
+        if out is None:
+            raise HTTPException(502, {"code": "UPSTREAM", "message": "TorBox's stream isn't available right now. Press play again."})
+        return Response(out, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
     origin = urlsplit(info["url"])
     base_dir = origin.path.rsplit("/", 1)[0] + "/"
     target = f"{origin.scheme}://{origin.netloc}{base_dir}{path}"
@@ -508,97 +551,6 @@ async def hls_proxy(pid: str, path: str, request: Request):
     out = await rewrite_playlist(body.decode("utf-8", "replace"), origin, base_dir, registry.get("torbox").embeds_secret,
                                 direct_segments=await advanced.direct_segments())
     return Response(out, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
-
-
-_HLS_PLAYLIST_MAX = 2 << 20
-_URI_ATTR = re.compile(r'URI="([^"]*)"')
-_PAIRED = ("#EXTINF", "#EXT-X-STREAM-INF", "#EXT-X-BYTERANGE")
-
-
-def _relay_ref(ref: str, host: str, base_dir: str) -> str | None:
-    """Map one playlist reference to a path under this relay, or None when it can't be relayed safely.
-    Relative references resolve against the relay route by themselves; absolute same-folder ones are made relative;
-    anything else (another host or folder) would either leak the token or bypass the relay."""
-    if "://" not in ref and not ref.startswith("/"):
-        return None if ".." in ref else ref
-    if ref.startswith(host + base_dir):
-        ref = ref[len(host + base_dir):]
-    elif ref.startswith(base_dir):
-        ref = ref[len(base_dir):]
-    else:
-        return None
-    return None if ".." in ref else ref
-
-
-async def _safe_ref(ref: str, host: str, base_dir: str, embeds_secret) -> str | None:
-    """Relay path for a reference, keeping its own query (per-segment CDN signatures) unless the query carries the
-    account credential; then it's dropped and the relay re-adds the stored playlist query server-side."""
-    path, _, q = ref.partition("?")
-    r = _relay_ref(path, host, base_dir)
-    if r is None or await embeds_secret(r):
-        return None
-    return f"{r}?{q}" if q and not await embeds_secret(q) else r
-
-
-async def rewrite_playlist(text: str, origin, base_dir: str, embeds_secret, direct_segments: bool = False) -> str:
-    """Rewrite an HLS playlist so every URI (media lines and URI="..." attributes in EXT-X-KEY, EXT-X-MAP,
-    EXT-X-MEDIA, EXT-X-I-FRAME-STREAM-INF, ...) goes through this relay. A reference that can't be relayed, or
-    would still carry a credential to the browser, is dropped together with the tag that describes it, so the
-    playlist keeps its structure. Credentials in query strings are not needed: the relay re-adds the stored query."""
-    host = f"{origin.scheme}://{origin.netloc}"
-    lines: list[str] = []
-    for line in text.splitlines():
-        if line.startswith("#"):
-            bad = False
-
-            refs = {}
-            for m in _URI_ATTR.finditer(line):
-                refs[m.group(1)] = await _safe_ref(m.group(1), host, base_dir, embeds_secret)
-            if any(v is None for v in refs.values()):
-                bad = True
-            new = _URI_ATTR.sub(lambda m: f'URI="{refs[m.group(1)]}"' if refs.get(m.group(1)) else m.group(0), line)
-            if bad or await embeds_secret(new):
-                if new.startswith("#EXT-X-KEY") or new.startswith("#EXT-X-MAP"):
-                    # Without its key or init segment nothing after it plays: fail clearly instead of silently.
-                    raise HTTPException(502, {"code": "UPSTREAM", "message": "TorBox's playlist can't be relayed safely."})
-                continue
-            lines.append(new)
-            continue
-        if not line.strip():
-            continue
-        r = await _safe_ref(line.strip(), host, base_dir, embeds_secret)
-        if r is None:
-            while lines and lines[-1].startswith(_PAIRED):  # drop the tags that described the removed entry
-                lines.pop()
-            continue
-        # Experimental direct TorBox HLS segment delivery (admin setting, off by default). The browser then fetches
-        # these .ts files straight from TorBox's CDN, so they skip the invite and device checks on this server.
-        if not direct_segments:
-            lines.append(r)
-            continue
-        from urllib.parse import urljoin, urlsplit, unquote
-
-        target = urljoin(host + base_dir, r)
-        parsed = urlsplit(target)
-        hostname = parsed.hostname or ""
-        if (
-            parsed.scheme == "https"
-            and parsed.netloc == origin.netloc
-            and hostname.endswith((".tb-cdn.io", ".tb-cdn.st"))
-            and parsed.path.startswith(base_dir)
-            and parsed.path.lower().endswith(".ts")
-            and not parsed.query
-            and not parsed.fragment
-            and not parsed.username
-            and not parsed.password
-            and "%" not in parsed.path
-            and ".." not in parsed.path
-            and await embeds_secret(unquote(target)) is False
-        ):
-            lines.append(target)
-        else:
-            lines.append(r)
-    return "\n".join(lines) + "\n"
 
 
 @router.api_route("/media/{sig}", methods=["GET", "HEAD"])
