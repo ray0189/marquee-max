@@ -14,7 +14,7 @@ import { planFile, type Plan, type Stage } from "../lib/plan";
 import { prefs, setPrefs } from "../lib/prefs";
 import { currentMbps, hlsTuning } from "../lib/speed";
 import { preloadLoader } from "../lib/preload";
-import { takePrepared, usedPrepared, wantedHeight } from "../lib/prepare";
+import { joinRunning, takePrepared, usedPrepared, wantedHeight } from "../lib/prepare";
 import { afterHlsFailure, afterHlsStartError, canTranscode, hlsRetriesFor, hlsStartLimitMs, startRoute, type StartRoute } from "../lib/route";
 import { audioScore, RemuxSession, remuxSupported, warmRemux } from "../lib/remux";
 import { PlayerControls, type AudioOption } from "./PlayerControls";
@@ -237,7 +237,7 @@ export function Player(p: Props) {
         let res: PlayResult | null;
         setStatus("Preparing the stream…");
         const target = { type: p.type, id: p.id, season: p.season, episode: p.episode };
-        const first = (await takePrepared(target, p.hash)) ?? (await playReq("auto"));
+        const first = (await takePrepared(target, p.hash)) ?? (await joinRunning(`${p.type}:${p.id}:${p.season}:${p.episode}:${p.hash}`, () => playReq("auto")));
         if (cancelled) return;
         if (first.mode === "hls") {
           // The server keeps video off itself: TorBox's stream it is, straight from TorBox.

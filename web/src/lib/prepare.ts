@@ -114,3 +114,17 @@ export function usedPrepared(t: Target, hash: string): void {
   releasePreload(60_000);
   void post("/api/prepare/used", { hash }).catch(() => undefined);
 }
+
+const running = new Map<string, Promise<PlayResult>>();
+
+/**
+ * Join a request for the same stream that is still running. The player starts over whenever the source search brings
+ * new details; asking TorBox again each time made it convert the same film several times at once, all of them slower.
+ */
+export function joinRunning(key: string, ask: () => Promise<PlayResult>): Promise<PlayResult> {
+  const have = running.get(key);
+  if (have) return have;
+  const p = ask().finally(() => running.delete(key));
+  running.set(key, p);
+  return p;
+}

@@ -3,8 +3,8 @@ vi.mock("../device", () => ({ device: () => ({ kind: "desktop", maxRes: 1080, sa
 vi.mock("../speed", () => ({ currentMbps: () => null }));
 vi.mock("../compat", () => ({ isWebKit: () => false, playPath: () => "direct" }));
 import { dropPreload, parseSegments, piecesFor, preloadHls, preloadLoader, takePreload } from "../preload";
-import type { StreamItem } from "../../types";
-import { heightFor, prepareDelay, preparedHash, prepareSource } from "../prepare";
+import type { PlayResult, StreamItem } from "../../types";
+import { heightFor, joinRunning, prepareDelay, preparedHash, prepareSource } from "../prepare";
 import { afterHlsFailure, hlsStartLimitMs, nextSource } from "../route";
 
 const LIST = "#EXTM3U\n#EXTINF:5.0,\nhttps://cdn.example/a/0.ts\n#EXTINF:5.0,\n1.ts\n#EXTINF:4.5,\n2.ts\n#EXT-X-ENDLIST\n";
@@ -145,5 +145,20 @@ describe("when to prepare", () => {
     await vi.waitFor(() => expect(preparedHash(t)).toBe("c"));
     expect(asked).toEqual(["a", "c"]);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("starting over while a request runs", () => {
+  it("asks once, and again only after it has ended", async () => {
+    const ask = vi.fn(async () => ({ mode: "hls", url: "u" }) as unknown as PlayResult);
+    const [a, b] = await Promise.all([joinRunning("k", ask), joinRunning("k", ask)]);
+    expect(a).toBe(b);
+    expect(ask).toHaveBeenCalledTimes(1);
+    await joinRunning("k", ask);
+    expect(ask).toHaveBeenCalledTimes(2);
+    const bad = vi.fn(async () => Promise.reject(new Error("no")));
+    await expect(joinRunning("k", bad)).rejects.toThrow("no");
+    await joinRunning("k", ask);
+    expect(ask).toHaveBeenCalledTimes(3);
   });
 });
