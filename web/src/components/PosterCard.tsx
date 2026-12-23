@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { img } from "../api";
 import type { Card } from "../types";
 import { fadeIn } from "../lib/fade";
+import { connectAhead } from "../lib/preload";
 import { askReady } from "../lib/prepare";
 import { warmStreams } from "../lib/warm";
 
@@ -13,7 +14,8 @@ export function PosterCard({ item, className = "" }: { item: Card; className?: s
   // Pointing at a film (or touching it) is a strong hint: start finding its sources before the page even opens.
   const timer = useRef(0);
   const soon = () => {
-    if (item.type === "movie") void askReady({ type: "movie", id: item.id }, null).then((h) => h || warmStreams("movie", item.id, null, null, undefined, true));
+    connectAhead();
+    if (item.type === "movie") void askReady({ type: "movie", id: item.id }, 0).then((h) => h || warmStreams("movie", item.id, null, null, undefined, true));
   };
   return (
     <Link

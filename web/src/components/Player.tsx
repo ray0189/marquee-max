@@ -150,7 +150,7 @@ export function Player(p: Props) {
     // shaky connection: be patient.
     const pr = player.current?.provider ?? null;
     const retry = isHLSProvider(pr) ? (pr as HLSProvider).instance?.config.fragLoadPolicy.default.errorRetry : null;
-    if (retry) retry.maxNumRetry = 6;
+    if (retry) retry.maxNumRetry = 12; // TorBox converts about two films at once and answers 429 beyond that: the buffer covers the wait
   };
 
   /** HLS is only requested from TorBox or a provider that says it can transcode; others get a clear message. */

@@ -30,6 +30,11 @@ middle of, then the top of the home page. `/api/ready` answers for them in one r
 use one 1080p H.264 source, which suits every device. Any other title is prepared when its page opens, and its source
 search starts when its poster is pointed at or pressed.
 
+TorBox converts only about two films at once on a Pro account (measured by opening six): a further one gets 429 for
+each piece that isn't converted yet, until another has been quiet for about 10 seconds. Converted pieces are always
+served. So the worker converts one opening at a time, once per film, and never while anyone is watching. With more than
+two people watching at once, players wait for their turn on the two minutes they have buffered.
+
 TorBox answers 404 for an item for a moment after adding it; adding and starting a stream both wait for that now.
 
 ## Limits (`api/app/prepare.py`)

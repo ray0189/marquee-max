@@ -36,6 +36,32 @@ let kept = new Map<string, Promise<string | ArrayBuffer>>();
 let keptList: string | null = null;
 let ctrl: AbortController | null = null;
 
+const HOST_KEY = "mq_cdn";
+
+function rememberHost(piece: string | undefined) {
+  try {
+    if (piece) localStorage.setItem(HOST_KEY, new URL(piece).origin);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Connect to the CDN the last film came from, so the first piece doesn't wait for a new connection. */
+export function connectAhead(): void {
+  try {
+    const origin = localStorage.getItem(HOST_KEY);
+    if (!origin?.startsWith("https://")) return;
+    const l = document.createElement("link");
+    l.rel = "preconnect";
+    l.href = origin;
+    l.crossOrigin = "anonymous";
+    document.head.append(l);
+    setTimeout(() => l.remove(), 10_000);
+  } catch {
+    /* only a head start */
+  }
+}
+
 /** Forget everything fetched so far, and stop what is still loading. */
 export function dropPreload(): void {
   ctrl?.abort();
@@ -73,6 +99,7 @@ export async function preloadHls(playlistUrl: string, at: number, keep: boolean)
   try {
     const text = await (await get(url, true)).text();
     if (mine.signal.aborted || text.includes("#EXT-X-STREAM-INF")) return; // several qualities: hls.js picks
+    rememberHost(parseSegments(text, url)[0]?.url);
     if (keep) kept.set((keptList = url), Promise.resolve(text));
     for (const s of piecesFor(parseSegments(text, url), at).slice(0, keep ? 2 : 1)) {
       const body = get(s.url, false).then((r) => r.arrayBuffer());

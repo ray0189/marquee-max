@@ -83,9 +83,10 @@ async def test_a_stream_is_renewed_before_it_runs_out(one_film):
         await rds.redis.expire("standby:movie:5:0:0", standby.RENEW_S - 1)
         await standby.tick()
     assert len(tb.streams) == n + 1 and len(tb.adds) == 1
+    assert tb.pieces == 1  # the opening is converted once, not on every renewal
 
 
-@pytest.mark.parametrize("off", ["setting", "zero", "paused"])
+@pytest.mark.parametrize("off", ["setting", "zero", "paused", "watching", "just started"])
 async def test_does_nothing_when_it_should_not(one_film, off):
     if off == "setting":
         await fast(False)
@@ -93,6 +94,13 @@ async def test_does_nothing_when_it_should_not(one_film, off):
         cur = await advanced.get()
         cur.delivery.standby_titles = 0
         await advanced.put(cur)
+    elif off == "watching":
+        lid, _ = await make_link()
+        async with SessionLocal() as db:
+            db.add(History(link_id=lid, media_type="movie", tmdb_id=77, position=10, duration=1000))
+            await db.commit()
+    elif off == "just started":
+        await rds.redis.zadd("plays", {"1:x": time.time()})
     else:
         await rds.redis.set(torbox.PAUSE_KEY, "1")
     with mock_http(Cdn()) as calls:
@@ -165,3 +173,14 @@ async def test_a_film_added_seconds_ago_is_waited_for(monkeypatch):
     with mock_http(slow):
         assert (await play())["mode"] == "hls"
     assert seen["mylist"] >= 3 and seen["createstream"] >= 3
+
+
+async def test_while_someone_watches_only_converted_openings_are_renewed(one_film):
+    tb = Cdn()
+    with mock_http(tb):
+        await standby.tick()
+        await rds.redis.zadd("plays", {"1:x": time.time()})
+        n = len(tb.streams)
+        await rds.redis.delete("standby:movie:5:0:0")
+        assert await standby.tick() == 1
+        assert len(tb.streams) == n + 1 and tb.pieces == 1 and len(tb.adds) == 1
