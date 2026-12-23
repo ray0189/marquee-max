@@ -184,14 +184,17 @@ def _piece_at(text: str, at: float) -> str | None:
     return last
 
 
-async def touch(stream_url: str, at: float) -> None:
-    """Make TorBox convert the piece at `at` seconds. Only the answer's headers are read: no video comes here."""
+async def touch(stream_url: str, at: float) -> bool:
+    """Make TorBox convert the piece at `at` seconds. Only the answer's headers are read: no video comes here.
+    False when it didn't (429: it is busy converting other films)."""
     text = await playlist(stream_url, urlsplit(stream_url).path.rsplit("/", 1)[-1])
     piece = _piece_at(text, at) if text else None
     if not piece or not piece.startswith("https://"):
-        return
+        return False
     try:
         up = await open_upstream("GET", piece, {"Range": "bytes=0-0"}, httpx.Timeout(15.0))
         await up.aclose()
+        return up.status_code in (200, 206)
     except httpx.HTTPError as e:
         log.info("first piece not ready: %s", type(e).__name__)
+        return False

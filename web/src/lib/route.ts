@@ -31,6 +31,16 @@ export const HLS_RETRIES = 2;
 /** One fresh, lighter stream is enough when another source can take over. */
 export const hlsRetriesFor = (route: StartRoute | null) => (route === "hls-only" ? 1 : HLS_RETRIES);
 
+/**
+ * Whether to ask for a piece again. TorBox converts about two films at once and answers 429 beyond that: that isn't a
+ * broken source, and taking another one would only make it busier, so wait for a turn (hls.js itself never retries a
+ * 429). `usual` is hls.js's own answer, `limit` how often any other error is retried. hls.js only pauses between tries
+ * while the count is under its own maxNumRetry, and repeats a 404 up to it too: the player sets it for each answer.
+ */
+export const BUSY_RETRIES = 60; // a second apart
+export const retryPiece = (status: number | undefined, count: number, usual: boolean, limit: number) =>
+  status === 429 ? count < BUSY_RETRIES : usual && count < limit;
+
 /** How long a stream may take to show its first picture. */
 export const hlsStartLimitMs = (route: StartRoute | null) => (route === "hls-only" ? 25000 : 60000);
 

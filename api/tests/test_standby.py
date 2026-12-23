@@ -48,12 +48,13 @@ def one_film(monkeypatch):
 
 class Cdn(TorBox):
     pieces = 0
+    busy = False
 
     def __call__(self, req):
         if req.url.path.endswith(".ts"):
             assert req.headers["range"] == "bytes=0-0"
             self.pieces += 1
-            return j({}, 206)
+            return j({}, 429 if self.busy else 206)
         return super().__call__(req)
 
 
@@ -86,7 +87,7 @@ async def test_a_stream_is_renewed_before_it_runs_out(one_film):
     assert tb.pieces == 1  # the opening is converted once, not on every renewal
 
 
-@pytest.mark.parametrize("off", ["setting", "zero", "paused", "watching", "just started"])
+@pytest.mark.parametrize("off", ["setting", "zero", "paused", "someone here"])
 async def test_does_nothing_when_it_should_not(one_film, off):
     if off == "setting":
         await fast(False)
@@ -94,13 +95,11 @@ async def test_does_nothing_when_it_should_not(one_film, off):
         cur = await advanced.get()
         cur.delivery.standby_titles = 0
         await advanced.put(cur)
-    elif off == "watching":
-        lid, _ = await make_link()
-        async with SessionLocal() as db:
-            db.add(History(link_id=lid, media_type="movie", tmdb_id=77, position=10, duration=1000))
-            await db.commit()
-    elif off == "just started":
-        await rds.redis.zadd("plays", {"1:x": time.time()})
+    elif off == "someone here":
+        _, tok = await make_link()
+        async with client() as c:
+            await join(c, tok)
+            assert (await c.get("/api/me")).status_code == 200
     else:
         await rds.redis.set(torbox.PAUSE_KEY, "1")
     with mock_http(Cdn()) as calls:
@@ -175,12 +174,25 @@ async def test_a_film_added_seconds_ago_is_waited_for(monkeypatch):
     assert seen["mylist"] >= 3 and seen["createstream"] >= 3
 
 
-async def test_while_someone_watches_only_converted_openings_are_renewed(one_film):
+async def test_while_someone_is_here_only_converted_openings_are_renewed(one_film):
     tb = Cdn()
     with mock_http(tb):
         await standby.tick()
-        await rds.redis.zadd("plays", {"1:x": time.time()})
+        await rds.redis.set("site:active", "1")
         n = len(tb.streams)
         await rds.redis.delete("standby:movie:5:0:0")
         assert await standby.tick() == 1
         assert len(tb.streams) == n + 1 and tb.pieces == 1 and len(tb.adds) == 1
+
+
+async def test_an_opening_torbox_was_too_busy_for_is_tried_again(one_film):
+    tb = Cdn()
+    tb.busy = True
+    with mock_http(tb):
+        await standby.tick()
+        tb.busy = False
+        await rds.redis.delete("standby:movie:5:0:0")
+        await standby.tick()
+        await rds.redis.delete("standby:movie:5:0:0")
+        await standby.tick()
+    assert tb.pieces == 2

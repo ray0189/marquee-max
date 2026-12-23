@@ -63,6 +63,7 @@ async def require_link(request: Request) -> LinkInfo:
         await limiter.acquire(redis, f"link:{lid}", cfg.link_rate_per_min, 60_000)
     except limiter.RateLimited:
         raise _deny(429, "SLOW_DOWN", "Too many requests, slow down a little.")
+    await redis.set("site:active", "1", ex=240)  # standby.py leaves TorBox alone while anyone is here
     if await redis.set(f"seen:{lid}", "1", nx=True, ex=300):
         async with SessionLocal() as s:
             await s.execute(update(Link).where(Link.id == lid).values(last_seen_at=datetime.now(timezone.utc)))

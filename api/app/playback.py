@@ -4,6 +4,8 @@ import json
 import mimetypes
 from urllib.parse import urlsplit
 
+from collections.abc import Awaitable, Callable
+
 from fastapi import HTTPException
 
 from .config import cfg
@@ -132,11 +134,11 @@ async def play(
     max_height: int | None = None,
     fresh: bool = False,
     cached_only: bool = False,
-    first_at: float | None = None,
+    check: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict:
     """mode "auto" picks for the browser: TorBox's HLS stream when video may not pass through this server, the file
-    otherwise. The answer's "mode" says which it was. `fresh` makes a new stream instead of reusing a recent one. `first_at`: have
-    TorBox convert the piece at this second now, so that it is there when somebody starts."""
+    otherwise. The answer's "mode" says which it was. `fresh` makes a new stream instead of reusing a recent one. `check` is called
+    with TorBox's own address of the stream (it carries the account key), when that works."""
     item, f = await locate(info_hash, season, episode, film, provider, cached_only)
     hints = parse(_short(f["name"]), item["name"]).to_dict()
     direct_only = await advanced.no_server_video()
@@ -182,7 +184,7 @@ async def play(
             if eng not in (None, 0):
                 await redis.setex(en_key, 86400, str(eng))
                 return await play(info_hash, season, episode, mode, ip, eng, subtitle_index, link_id, film, device_id, provider,
-                                  max_height, fresh, cached_only, first_at)
+                                  max_height, fresh, cached_only, check)
         if not s["hls_url"]:
             raise _err(502, "NO_HLS", "TorBox couldn't prepare a transcoded stream for this file.")
         await redis.setex(ck, hls.STREAM_TTL if direct_only else 1200, json.dumps(s))
@@ -193,10 +195,10 @@ async def play(
         await redis.delete(ck)
         if max_height != 1080:
             return await play(info_hash, season, episode, mode, ip, audio_index, subtitle_index, link_id, film, device_id,
-                              provider, 1080, True, cached_only, first_at)
+                              provider, 1080, True, cached_only, check)
         raise _err(502, "NO_HLS", "TorBox couldn't prepare a stream for this file.")
-    if direct_only and first_at is not None:
-        await hls.touch(url, first_at)
+    if direct_only and check:
+        await check(url)
     if await tb.embeds_secret(url):
         # Same rule as direct play: a URL carrying the account key never reaches a browser. Serve the playlist
         # and its segments through this server under an opaque id instead.

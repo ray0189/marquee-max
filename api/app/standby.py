@@ -9,7 +9,7 @@ its own for library additions, a full stop when TorBox says "too many requests",
 
 TorBox converts only about two films at once on an account (measured on Pro, December 2026): a third gets 429 for every
 piece that isn't converted yet, until one of the others has been quiet for some 10 seconds. Pieces already converted
-are always served. So nothing is converted here while anyone is watching (only streams whose opening is already
+are always served. So nothing is converted here while anyone is on the site (only streams whose opening is already
 converted are renewed then), and each film's opening is converted just once.
 """
 
@@ -39,8 +39,7 @@ MISS_S = 6 * 3600  # nothing playable was found: look again after this
 PER_LINK = 2
 RECENT_DAYS = 21
 FINISHED = 0.94
-PAUSE_BETWEEN_S = 15.0  # lets TorBox free the slot the last film used
-WATCHING_S = 180  # the player saves its place every 15 s; it can also be paused, with a full buffer
+PAUSE_BETWEEN_S = 20.0  # lets TorBox free the slot the last film used
 HASHES = "standby:hashes"
 
 Target = tuple[str, int, int | None, int | None, float]  # type, id, season, episode, position
@@ -109,10 +108,9 @@ async def targets(limit: int) -> list[Target]:
     return out
 
 
-async def anyone_watching() -> bool:
-    async with SessionLocal() as db:
-        saved = await db.scalar(select(History.id).where(History.updated_at > utcnow() - timedelta(seconds=WATCHING_S)).limit(1))
-    return saved is not None or await redis.zcount("plays", time.time() - WATCHING_S, "+inf") > 0
+async def anyone_here() -> bool:
+    """Whether anybody used the site in the last few minutes (deps.require_link). A film saves its place every 15 s."""
+    return bool(await redis.exists("site:active"))
 
 
 def choose(items: list[dict]) -> list[dict]:
@@ -144,12 +142,16 @@ async def _make(info_hash: str, meta: dict, season: int | None, episode: int | N
         await limiter.acquire(redis, "standby:add", ADDS_PER_HOUR, 3_600_000)
     film = (meta.get("title") or "", meta.get("year")) if meta["type"] == "movie" else None
     opening = _opening(info_hash, season, episode, at)
-    first_at = None if await redis.exists(opening) else at
+    needed = not await redis.exists(opening)
+
+    async def convert(url: str) -> None:
+        if needed and await hls.touch(url, at):
+            await redis.set(opening, "1", ex=86400)
+
     started = time.time()
     try:
         await playback.play(info_hash, season, episode, "auto", "", film=film, provider="torbox" if new else None,
-                            fresh=True, cached_only=True, first_at=first_at)
-        await redis.set(opening, "1", ex=86400)
+                            fresh=True, cached_only=True, check=convert)
         return True
     except (HTTPException, ProviderError) as e:
         log.info("not standing by: %s", getattr(e, "code", None) or type(e).__name__)
@@ -203,7 +205,7 @@ async def tick() -> int:
         if await redis.exists(torbox.PAUSE_KEY):
             break
         try:
-            made = await _one(t, quiet=not await anyone_watching())
+            made = await _one(t, quiet=not await anyone_here())
         except limiter.RateLimited:
             break
         except (torbox.TorBoxRateLimited, torbox.TorBoxAuthError):

@@ -1,4 +1,4 @@
-import { isHLSProvider, LocalMediaStorage, MediaPlayer, MediaProvider, Track, type HLSProvider, type MediaPlayerInstance, type PlayerSrc } from "@vidstack/react";
+import { isHLSProvider, LocalMediaStorage, MediaPlayer, MediaProvider, Track, type MediaPlayerInstance, type PlayerSrc } from "@vidstack/react";
 import "@vidstack/react/player/styles/default/theme.css";
 import { AlertTriangle, ArrowLeft, Loader2, SkipForward, VolumeX, X, Zap } from "lucide-react";
 import type { AudioTrack as VAudioTrack } from "@vidstack/react";
@@ -15,7 +15,7 @@ import { prefs, setPrefs } from "../lib/prefs";
 import { currentMbps, hlsTuning } from "../lib/speed";
 import { preloadLoader } from "../lib/preload";
 import { joinRunning, takePrepared, usedPrepared, wantedHeight } from "../lib/prepare";
-import { afterHlsFailure, afterHlsStartError, canTranscode, hlsRetriesFor, hlsStartLimitMs, startRoute, type StartRoute } from "../lib/route";
+import { afterHlsFailure, afterHlsStartError, canTranscode, hlsRetriesFor, BUSY_RETRIES, hlsStartLimitMs, retryPiece, startRoute, type StartRoute } from "../lib/route";
 import { audioScore, RemuxSession, remuxSupported, warmRemux } from "../lib/remux";
 import { PlayerControls, type AudioOption } from "./PlayerControls";
 import type { AudioTrack, MediaType, PlayResult, Release, SubtitleTrack } from "../types";
@@ -132,6 +132,8 @@ export function Player(p: Props) {
   const directRes = useRef<PlayResult | null>(null);
   const netRetries = useRef(0); // network retries for this file (reset once it plays again)
   const startedFor = useRef<string | null>(null);
+  const pieceTries = useRef(0); // how often a piece that fails is asked for again (429 aside)
+  const busyAt = useRef(0); // when TorBox last said it was busy (429)
   const nearEnd = useRef<string | null>(null); // the play whose "nearly over" was already reported
 
   const playReq = useCallback(
@@ -148,9 +150,7 @@ export function Player(p: Props) {
     console.info("[marquee] started", readyRef.current?.mode, `${Date.now() - t0.current}ms`);
     // Before the first picture a piece that won't load means a bad stream: move on quickly. From here on it means a
     // shaky connection: be patient.
-    const pr = player.current?.provider ?? null;
-    const retry = isHLSProvider(pr) ? (pr as HLSProvider).instance?.config.fragLoadPolicy.default.errorRetry : null;
-    if (retry) retry.maxNumRetry = 12; // TorBox converts about two films at once and answers 429 beyond that: the buffer covers the wait
+    pieceTries.current = 6;
   };
 
   /** HLS is only requested from TorBox or a provider that says it can transcode; others get a clear message. */
@@ -481,6 +481,7 @@ export function Player(p: Props) {
       if (playing.current) return window.clearInterval(t);
       // Paused before the first picture (a phone that wants a tap to start): nothing is wrong, don't count it.
       if (player.current?.state.paused && player.current.state.canPlay) return;
+      if (Date.now() - busyAt.current < 2500) return; // waiting for its turn, not broken
       if (--left <= 0) {
         window.clearInterval(t);
         void recoverHls("it didn't start");
@@ -718,6 +719,20 @@ export function Player(p: Props) {
                   provider.config = { ...provider.config, loader: preloadLoader(lib.default.DefaultConfig.loader) };
                   return lib;
                 };
+                provider.onInstance((hls) => {
+                  const rule = hls.config.fragLoadPolicy.default.errorRetry;
+                  if (!rule) return;
+                  pieceTries.current = playing.current ? 6 : rule.maxNumRetry;
+                  rule.shouldRetry = (cfg, count, _timeout, res, usual) => {
+                    const busy = res?.code === 429;
+                    if (busy) busyAt.current = Date.now();
+                    if (cfg) {
+                      cfg.backoff = busy ? "linear" : "exponential"; // linear: the same second each time
+                      cfg.maxNumRetry = busy ? BUSY_RETRIES : pieceTries.current;
+                    }
+                    return retryPiece(res?.code, count, usual, pieceTries.current);
+                  };
+                });
                 // Buffer two minutes ahead (up to ten when the stream is light), capped in bytes so phones stay within
                 // their memory; hls.js trims to fit by itself. Safari plays HLS natively and buffers on its own.
                 provider.config = { ...(resumeAt.current > 5 ? { startPosition: resumeAt.current } : {}), ...hlsTuning(currentMbps()), maxMaxBufferLength: 600, maxBufferSize: (lowMemory() ? 60 : 200) * 1000 * 1000, backBufferLength: 30, enableWorker: true, capLevelToPlayerSize: true, startFragPrefetch: true, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: route.current === "hls-only" ? 1 : 6 /* raised once it plays: started() */, nudgeMaxRetry: 8 };

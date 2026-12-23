@@ -5,7 +5,7 @@ vi.mock("../compat", () => ({ isWebKit: () => false, playPath: () => "direct" })
 import { dropPreload, parseSegments, piecesFor, preloadHls, preloadLoader, takePreload } from "../preload";
 import type { PlayResult, StreamItem } from "../../types";
 import { askReady, heightFor, joinRunning, prepareDelay, preparedHash, prepareSource } from "../prepare";
-import { afterHlsFailure, hlsStartLimitMs, nextSource } from "../route";
+import { afterHlsFailure, BUSY_RETRIES, hlsStartLimitMs, nextSource, retryPiece } from "../route";
 
 const LIST = "#EXTM3U\n#EXTINF:5.0,\nhttps://cdn.example/a/0.ts\n#EXTINF:5.0,\n1.ts\n#EXTINF:4.5,\n2.ts\n#EXT-X-ENDLIST\n";
 const BASE = "https://cdn.example/a/index.m3u8";
@@ -112,6 +112,13 @@ describe("picture size", () => {
 
 describe("when only TorBox's stream is allowed", () => {
   const s = { route: "hls-only" as const, hasDirect: false, fellBack: false };
+  it("waits for its turn when TorBox is busy, and leaves other errors to hls.js", () => {
+    expect(retryPiece(429, 20, false, 6)).toBe(true);
+    expect(retryPiece(429, BUSY_RETRIES, false, 6)).toBe(false);
+    expect(retryPiece(404, 0, false, 6)).toBe(false);
+    expect(retryPiece(503, 0, true, 6)).toBe(true);
+    expect(retryPiece(503, 6, true, 6)).toBe(false);
+  });
   it("retries once, then gives up so another source can start", () => {
     expect(afterHlsFailure({ ...s, retries: 0 })).toBe("retry");
     expect(afterHlsFailure({ ...s, retries: 1 })).toBe("give-up");
