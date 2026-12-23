@@ -39,6 +39,9 @@ more than two people watching at once, players take turns on the two minutes the
 A film nobody prepared: TorBox's cache check already lists the files (same ids), so the stream is asked for right after
 adding, without waiting for TorBox to list the film. The first piece is asked for while TorBox writes the playlist.
 
+Sources are picked for speed: 1080p H.264 under 15 GB first. A 60-90 GB 4K file took 6 to 7.5 s to set up, a normal
+1080p one 4 to 5 s. TorBox re-encodes both. 4K can still be picked from the list by hand.
+
 TorBox answers 404 for an item for a moment after adding it; adding and starting a stream both wait for that now.
 
 ## Limits (`api/app/prepare.py`)

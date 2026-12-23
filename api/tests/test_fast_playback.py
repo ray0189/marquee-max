@@ -399,3 +399,12 @@ async def test_the_first_piece_is_asked_for_while_the_playlist_is_written():
         await play(cached_only=True, start=62.0)
         await asyncio.gather(*hls._early)
     assert pieces == [("/s/orig/video13.ts", "bytes=0-0", b"")]
+
+
+async def test_the_app_is_told_when_torbox_converts_everything():
+    _, tok = await make_link()
+    async with client() as c:
+        await join(c, tok)
+        assert (await c.get("/api/me")).json()["converted"] is True
+        await fast(False)
+        assert (await c.get("/api/me")).json()["converted"] is False

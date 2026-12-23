@@ -1,3 +1,4 @@
+import { setConverted } from "./lib/converted";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, dropSessionCopyIfCookieWorks, refreshUrlToken } from "./api";
@@ -30,8 +31,9 @@ function Protected() {
   const { pathname } = useLocation();
 
   useEffect(() => {
-    api<{ label: string }>("/api/me")
+    api<{ label: string; converted?: boolean }>("/api/me")
       .then(async (m) => {
+        setConverted(!!m.converted);
         await refreshUrlToken(); // before any page builds an EventSource or subtitle URL
         void dropSessionCopyIfCookieWorks(); // copies saved by older versions
         setLabel(m.label);

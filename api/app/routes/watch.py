@@ -104,7 +104,9 @@ async def speedtest(bytes: int = 1024 * 1024, link: LinkInfo = Depends(require_l
 
 @router.get("/me")
 async def me(link: LinkInfo = Depends(require_link)):
-    return {"label": link.label}
+    # "converted": every film is played as TorBox's own stream, so sources are chosen for how fast TorBox makes it.
+    ps = await registry.ordered() if await advanced.no_server_video() else []
+    return {"label": link.label, "converted": bool(ps) and ps[0].name == "torbox"}
 
 
 @router.get("/url-token")

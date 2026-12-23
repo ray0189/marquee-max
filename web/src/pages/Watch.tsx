@@ -10,6 +10,7 @@ import { epLabel } from "../lib/format";
 import { appFor, BROWSER, playerChoice } from "../lib/players";
 import { setPrefs } from "../lib/prefs";
 import { askReady, preparedHash, prepareSource } from "../lib/prepare";
+import { converted, easy } from "../lib/converted";
 import { rankForBrowser } from "../lib/rank";
 import { nextSource } from "../lib/route";
 import { warmStreams } from "../lib/warm";
@@ -82,9 +83,9 @@ export default function Watch() {
   useEffect(() => {
     if (hash || (!asked && !app) || !streams.items.length || player === "ask") return; // the best source depends on the player
     const top = streams.items[0];
-    const sure = top.cached && (!!app || playPath(top.release) !== "hls");
+    const sure = top.cached && (!!app || (converted() ? easy(top) : playPath(top.release) !== "hls"));
     // An installed app plays any container or codec, so a cached top result is as good as it gets: barely wait.
-    const wait = streams.final ? 0 : sure ? (app && top.cached ? 300 : 600) : 4000;
+    const wait = streams.final ? 0 : sure ? (converted() && !app ? 100 : app && top.cached ? 300 : 600) : 4000;
     const t = setTimeout(() => setSp((q) => (q.get("h") ? q : new URLSearchParams({ ...Object.fromEntries(q), h: streams.items[0].hash })), { replace: true }), wait);
     return () => clearTimeout(t);
   }, [hash, asked, streams.items, streams.final, setSp, player, app]);

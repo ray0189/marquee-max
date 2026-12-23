@@ -1,5 +1,6 @@
 import type { StreamItem } from "../types";
 import { playPath } from "./compat";
+import { converted, easyKey } from "./converted";
 import { device } from "./device";
 import { currentMbps, fit } from "./speed";
 
@@ -13,10 +14,12 @@ import { currentMbps, fit } from "./speed";
  * With a measured connection speed (lib/speed.ts), sources whose bitrate it can't carry are pushed down too.
  * Sources taller than the screen can use (4K on a phone) are pushed down: more bandwidth and decode work for no
  * visible gain. HEVC is preferred where the device has a hardware decoder (Apple, most modern Android).
+ * When TorBox converts everything anyway (lib/converted.ts), only how fast it does that counts.
  */
 export function rankForBrowser(items: StreamItem[], runtimeMin?: number | null): StreamItem[] {
   const link = currentMbps();
   const key = (it: StreamItem) => {
+    if (converted()) return easyKey(it);
     const path = playPath(it.release);
     const direct = path !== "hls";
     const r = it.release;

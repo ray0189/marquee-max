@@ -4,6 +4,7 @@
 import { post } from "../api";
 import type { MediaType, PlayResult, StreamItem } from "../types";
 import { isWebKit, playPath } from "./compat";
+import { converted, easy } from "./converted";
 import { device } from "./device";
 import { dropPreload, preloadHls, releasePreload } from "./preload";
 import { currentMbps } from "./speed";
@@ -85,6 +86,7 @@ export function askReady(t: Target, at: number | null): Promise<string | null> {
  */
 export function prepareDelay(top: StreamItem, final: boolean): number {
   if (final) return 100;
+  if (converted()) return easy(top) ? 100 : 2500;
   return top.cached && playPath(top.release) !== "hls" ? 300 : 2500;
 }
 
