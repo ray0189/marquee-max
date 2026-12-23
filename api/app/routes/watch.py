@@ -323,6 +323,7 @@ class PlayReq(BaseModel):
     audio_index: int | None = None
     subtitle_index: int | None = None
     max_height: Literal[720, 1080] | None = None  # HLS only: a lighter stream for small screens and slow links
+    start: float | None = Field(None, ge=0, le=86400)  # where the viewer will begin, in seconds
     fresh: bool = False  # HLS only: the last stream broke, make a new one
 
 
@@ -356,7 +357,7 @@ async def prepare_play(body: PlayReq, request: Request, link: LinkInfo = Depends
         return {"result": None}
     film = await _authorise(body)
     return {"result": await prepare.run(body.hash.lower(), body.season, body.episode, client_ip(request), link.id, film,
-                                        link.device_id, body.max_height)}
+                                        link.device_id, body.max_height, body.start)}
 
 
 class ReadyReq(BaseModel):
@@ -404,7 +405,7 @@ async def play(body: PlayReq, request: Request, link: LinkInfo = Depends(require
     film = await _authorise(body)
     t1 = time.monotonic()
     res = await playback.play(body.hash.lower(), body.season, body.episode, body.mode, client_ip(request), body.audio_index, body.subtitle_index, link.id, film, link.device_id,
-                              max_height=body.max_height, fresh=body.fresh)
+                              max_height=body.max_height, fresh=body.fresh, start=body.start)
     if (took := time.monotonic() - t0) > 1.5:
         log.warning("slow play link=%s hash=%s mode=%s total=%.1fs tmdb=%.1fs", link.id, body.hash[:12], body.mode, took, t1 - t0)
     await _count_play(link, body.hash.lower(), db)

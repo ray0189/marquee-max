@@ -29,7 +29,7 @@ ADDED = "prep:added"  # torrent hash -> {"id", "at"}: only what this module adde
 
 
 async def run(info_hash: str, season: int | None, episode: int | None, ip: str, link_id: int,
-              film: tuple[str, int | None] | None, device_id: int, max_height: int | None = None) -> dict | None:
+              film: tuple[str, int | None] | None, device_id: int, max_height: int | None = None, start: float | None = None) -> dict | None:
     """The same answer /play gives, or None. Never raises for anything TorBox or a limit says."""
     if await redis.exists(torbox.PAUSE_KEY):
         return None
@@ -49,7 +49,7 @@ async def run(info_hash: str, season: int | None, episode: int | None, ip: str, 
         started = time.time()
         try:
             return await playback.play(info_hash, season, episode, "auto", ip, None, None, link_id, film, device_id,
-                                       provider="torbox" if new else None, max_height=max_height, cached_only=True)
+                                       provider="torbox" if new else None, max_height=max_height, cached_only=True, start=start)
         finally:
             if new:  # also when the stream failed: the film may have been added before that
                 await remember(info_hash, started)

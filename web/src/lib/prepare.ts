@@ -104,7 +104,7 @@ export function prepareSource(t: Target, items: StreamItem[], at: number): void 
     return;
   }
   const result = post<{ result: PlayResult | null }>("/api/prepare", {
-    media_type: t.type, tmdb_id: t.id, hash: item.hash, season: t.season ?? undefined, episode: t.episode ?? undefined, mode: "auto", max_height: wantedHeight(),
+    media_type: t.type, tmdb_id: t.id, hash: item.hash, season: t.season ?? undefined, episode: t.episode ?? undefined, mode: "auto", max_height: wantedHeight(), start: Math.floor(at),
   })
     .then((r) => r.result)
     .catch(() => null);

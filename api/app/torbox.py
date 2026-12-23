@@ -169,6 +169,15 @@ async def cached_status(hashes: list[str]) -> dict[str, bool]:
     return result
 
 
+async def cached_files(info_hash: str) -> dict | None:
+    """A cached torrent as mylist would show it (without "id"), known before it is added. The file ids are the same."""
+    data = await _call("POST", "/torrents/checkcached", params={"format": "list", "list_files": "true"}, json_body={"hashes": [info_hash]})
+    for it in data if isinstance(data, list) else []:
+        if isinstance(it, dict) and str(it.get("hash") or "").lower() == info_hash.lower() and it.get("files"):
+            return it
+    return None
+
+
 # --- library -------------------------------------------------------------------
 
 
@@ -278,6 +287,7 @@ def normalize_stream(data: dict) -> dict:
     meta = data.get("metadata") or {}
     return {
         "hls_url": data.get("hls_url"),
+        "size": data.get("size"),
         "needs_transcoding": data.get("needs_transcoding"),
         "audios": meta.get("audios") or [],
         "subtitles": meta.get("subtitles") or [],

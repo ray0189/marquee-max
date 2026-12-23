@@ -36,6 +36,9 @@ served. So the worker converts one opening at a time, once per film, and never w
 A player that gets 429 asks for the same piece again every second: another source would only make TorBox busier. With
 more than two people watching at once, players take turns on the two minutes they have buffered.
 
+A film nobody prepared: TorBox's cache check already lists the files (same ids), so the stream is asked for right after
+adding, without waiting for TorBox to list the film. The first piece is asked for while TorBox writes the playlist.
+
 TorBox answers 404 for an item for a moment after adding it; adding and starting a stream both wait for that now.
 
 ## Limits (`api/app/prepare.py`)

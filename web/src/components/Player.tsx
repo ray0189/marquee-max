@@ -138,7 +138,7 @@ export function Player(p: Props) {
 
   const playReq = useCallback(
     (mode: "direct" | "hls" | "auto", audioIndex?: number | null, again = false) =>
-      post<PlayResult>("/api/play", { media_type: p.type, tmdb_id: p.id, hash: p.hash, season: p.season, episode: p.episode, mode, audio_index: audioIndex ?? undefined, max_height: again ? 1080 : wantedHeight(), fresh: again || undefined }),
+      post<PlayResult>("/api/play", { media_type: p.type, tmdb_id: p.id, hash: p.hash, season: p.season, episode: p.episode, mode, audio_index: audioIndex ?? undefined, max_height: again ? 1080 : wantedHeight(), fresh: again || undefined, start: Math.floor(resumeAt.current) }),
     [p.type, p.id, p.hash, p.season, p.episode],
   );
 

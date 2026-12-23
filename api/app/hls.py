@@ -5,6 +5,7 @@ film), so with "never send video through this server" on, the rewritten copy is 
 fetches it once, and Play gets it at once.
 """
 
+import asyncio
 import base64
 import hashlib
 import logging
@@ -15,7 +16,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 import httpx
 from fastapi import HTTPException
 
-from .providers import registry
+from . import settings_store as store
 from .rds import redis
 from .relay import open_upstream
 
@@ -152,10 +153,15 @@ async def playlist(stream_url: str, path: str, query: str = "") -> str | None:
     finally:
         await up.aclose()
     text = body.decode("utf-8", "replace")
+    account = await store.torbox_key()
+
+    async def secret(s: str) -> bool:  # asked for every line, thousands of times: read the setting just once
+        return bool(account) and account in s
+
     if not text.lstrip().startswith("#EXTM3U"):
         return None
     try:
-        out = await rewrite_playlist(text, origin, base_dir, registry.get("torbox").embeds_secret, direct_segments=True)
+        out = await rewrite_playlist(text, origin, base_dir, secret, direct_segments=True)
     except HTTPException:
         return None
     if not _all_direct(out):
@@ -169,6 +175,24 @@ async def playlist(stream_url: str, path: str, query: str = "") -> str | None:
 async def ready(stream_url: str) -> bool:
     """Whether TorBox really serves this stream. Also leaves the playlist ready for the browser."""
     return await playlist(stream_url, urlsplit(stream_url).path.rsplit("/", 1)[-1]) is not None
+
+
+_early: set[asyncio.Task] = set()
+
+
+def convert_early(stream_url: str, at: float) -> None:
+    """Have TorBox convert the piece at `at` seconds while it still writes the playlist, which takes seconds. The name
+    is a guess (5-second pieces, video1.ts first); a wrong one costs nothing, the player asks again by itself."""
+    async def ask() -> None:
+        try:
+            up = await open_upstream("GET", urljoin(stream_url, f"video{int(max(at, 0) // 5) + 1}.ts"), {"Range": "bytes=0-0"}, httpx.Timeout(15.0))
+            await up.aclose()  # only the headers: no video comes here
+        except Exception as e:  # noqa: BLE001  (only a head start)
+            log.info("no early piece: %s", type(e).__name__)
+
+    t = asyncio.create_task(ask())
+    _early.add(t)
+    t.add_done_callback(_early.discard)
 
 
 def _piece_at(text: str, at: float) -> str | None:

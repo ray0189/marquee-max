@@ -135,10 +135,11 @@ async def play(
     fresh: bool = False,
     cached_only: bool = False,
     check: Callable[[str], Awaitable[None]] | None = None,
+    start: float | None = None,
 ) -> dict:
     """mode "auto" picks for the browser: TorBox's HLS stream when video may not pass through this server, the file
     otherwise. The answer's "mode" says which it was. `fresh` makes a new stream instead of reusing a recent one. `check` is called
-    with TorBox's own address of the stream (it carries the account key), when that works."""
+    with TorBox's own address of the stream (it carries the account key), when that works. `start`: where the viewer begins, in seconds."""
     item, f = await locate(info_hash, season, episode, film, provider, cached_only)
     hints = parse(_short(f["name"]), item["name"]).to_dict()
     direct_only = await advanced.no_server_video()
@@ -177,6 +178,13 @@ async def play(
         s = json.loads(raw)
     else:
         s = await registry.call(tb, "stream", item["id"], f["id"], audio_index, subtitle_index, max_height)
+        if s.get("size") and f["size"] and s["size"] != f["size"]:
+            # The file list from before the film was added (TorBox.add) numbered its files differently: use the real one.
+            full = await registry.call(tb, "item", item["id"])
+            now = await library.put_item(full or {})
+            if now and now["files"] != item["files"]:
+                return await play(info_hash, season, episode, mode, ip, audio_index, subtitle_index, link_id, film, device_id, provider,
+                                  max_height, fresh, cached_only, check, start)
         if audio_index is None and s["hls_url"]:
             # TorBox defaults to the file's first audio track, which in multi-language releases is often a dub.
             # Start on English when the file has it (cached under its own key like any explicit choice).
@@ -184,10 +192,12 @@ async def play(
             if eng not in (None, 0):
                 await redis.setex(en_key, 86400, str(eng))
                 return await play(info_hash, season, episode, mode, ip, eng, subtitle_index, link_id, film, device_id, provider,
-                                  max_height, fresh, cached_only, check)
+                                  max_height, fresh, cached_only, check, start)
         if not s["hls_url"]:
             raise _err(502, "NO_HLS", "TorBox couldn't prepare a transcoded stream for this file.")
         await redis.setex(ck, hls.STREAM_TTL if direct_only else 1200, json.dumps(s))
+        if direct_only and start is not None:
+            hls.convert_early(s["hls_url"], start)
     url = s["hls_url"]
     if direct_only and not await hls.ready(url):
         # TorBox made a stream it can't serve (seen with some files at their original size). One more try at
@@ -195,7 +205,7 @@ async def play(
         await redis.delete(ck)
         if max_height != 1080:
             return await play(info_hash, season, episode, mode, ip, audio_index, subtitle_index, link_id, film, device_id,
-                              provider, 1080, True, cached_only, check)
+                              provider, 1080, True, cached_only, check, start)
         raise _err(502, "NO_HLS", "TorBox couldn't prepare a stream for this file.")
     if direct_only and check:
         await check(url)

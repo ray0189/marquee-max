@@ -8,9 +8,13 @@ Docs: https://api-docs.torbox.app/ (checked 2026-12-04).
 from __future__ import annotations
 
 import asyncio
+import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-from .. import settings_store as store, torbox as tb
+import httpx
+
+from .. import advanced, settings_store as store, torbox as tb
 from ..config import cfg
 from ..rds import redis
 from .base import Provider
@@ -49,6 +53,8 @@ class TorBox(Provider):
     async def add(self, info_hash: str, cached_only: bool = True) -> dict | None:
         if cached_only and not (await tb.cached_status([info_hash])).get(info_hash.lower(), False):
             raise ProviderNotCached("NOT_CACHED", "Not cached on TorBox", provider=self.name)
+        # A new item takes TorBox 1 to 5 seconds to list. When a stream is all we need, its files are known beforehand.
+        early = asyncio.create_task(self._files(info_hash)) if cached_only and await advanced.no_server_video() else None
         try:
             created = await tb.create_torrent(info_hash, only_if_cached=cached_only)
         except tb.TorBoxError as e:
@@ -56,11 +62,15 @@ class TorBox(Provider):
                 await redis.set(f"cached:{info_hash.lower()}", "0", ex=20 * 60)
                 raise ProviderNotCached("NOT_CACHED", "Not cached on TorBox", provider=self.name) from None
             raise
+        finally:
+            known = await early if early else None
         tid = created.get("torrent_id")
         if not tid:
             return None
         full = None
-        await redis.set(f"tb:new:{tid}", "1", ex=60)  # see stream()
+        await redis.set(f"tb:new:{tid}", "1", ex=60)  # see _once_known()
+        if known:
+            return {**known, "id": int(tid), "hash": info_hash.lower()}
         for _ in range(10):  # cached torrents appear almost instantly; until then TorBox says 404
             try:
                 full = await tb.mylist_one(int(tid))
@@ -72,6 +82,23 @@ class TorBox(Provider):
             await asyncio.sleep(0.4)
         return full or {"id": int(tid), "files": []}
 
+    async def _files(self, info_hash: str) -> dict | None:
+        try:
+            return await tb.cached_files(info_hash)
+        except (tb.TorBoxError, httpx.HTTPError):
+            return None  # add() then waits for TorBox's own list
+
+    async def _once_known(self, item_id: Any, ask: Callable[[], Awaitable[Any]]) -> Any:
+        """Added seconds ago: TorBox's other services may not know the item yet. Anything older is really gone."""
+        until = time.monotonic() + 8
+        while True:
+            try:
+                return await ask()
+            except tb.TorBoxError as e:
+                if (e.code != "ITEM_NOT_FOUND" and e.status != 404) or time.monotonic() > until or not await redis.exists(f"tb:new:{item_id}"):
+                    raise
+                await asyncio.sleep(0.25)
+
     async def item(self, item_id: Any) -> dict | None:
         return await tb.mylist_one(int(item_id))
 
@@ -79,22 +106,15 @@ class TorBox(Provider):
         return await tb.mylist_all()
 
     async def download_url(self, item_id: Any, file_id: Any, user_ip: str | None = None) -> str:
-        return await tb.request_dl_raw(int(item_id), int(file_id), user_ip)
+        return await self._once_known(item_id, lambda: tb.request_dl_raw(int(item_id), int(file_id), user_ip))
 
     async def safe_download_url(self, item_id: Any, file_id: Any, user_ip: str | None = None) -> str:
         return await tb.request_dl(int(item_id), int(file_id), user_ip)
 
     async def stream(self, item_id: Any, file_id: Any, audio_index: int | None = None, subtitle_index: int | None = None,
                      max_height: int | None = None) -> dict:
-        for left in range(5, -1, -1):
-            try:
-                return tb.normalize_stream(await tb.create_stream(int(item_id), int(file_id), audio_index, subtitle_index, max_height))
-            except tb.TorBoxError as e:
-                # Added seconds ago: TorBox's stream service may not know the item yet. Anything older is really gone.
-                if e.code != "ITEM_NOT_FOUND" or not left or not await redis.exists(f"tb:new:{item_id}"):
-                    raise
-                await asyncio.sleep(0.5)
-        raise AssertionError("unreachable")
+        return tb.normalize_stream(await self._once_known(
+            item_id, lambda: tb.create_stream(int(item_id), int(file_id), audio_index, subtitle_index, max_height)))
 
     async def embeds_secret(self, url: str) -> bool:
         return await tb.embeds_key(url)

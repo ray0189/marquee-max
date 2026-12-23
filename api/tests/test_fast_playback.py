@@ -1,5 +1,6 @@
 """Fast playback: "never send video through this server", prepared films, and TorBox's limits."""
 
+import asyncio
 import json
 import time
 
@@ -328,3 +329,73 @@ async def test_playlist_failure_is_not_remembered():
     with mock_http(lambda r: httpx.Response(500)):
         assert await hls.playlist(f"{CDN}/s/x/index.m3u8?token={KEY}", "index.m3u8") is None
     assert not await rds.redis.keys("hlspl:*")
+
+
+async def test_a_new_film_does_not_wait_for_torbox_to_list_it():
+    """The file ids are known from the cache check, and the playlist check reads the account key once, not per line."""
+    from app import settings_store as st
+
+    await fast(True)
+    tb, paths, reads = TorBox(), [], []
+
+    def h(req):
+        paths.append(req.url.path.rsplit("/", 1)[-1])
+        if req.url.path.endswith("/checkcached") and req.url.params.get("list_files"):
+            return j({"success": True, "data": [{k: v for k, v in torrent().items() if k != "id"}]})
+        if req.url.path.endswith("/index.m3u8"):
+            segs = "".join(f"#EXTINF:5.0,\n{CDN}{req.url.path.rsplit('/', 1)[0]}/seg{n}.ts\n" for n in range(1500))
+            return httpx.Response(200, text=f"#EXTM3U\n{segs}#EXT-X-ENDLIST\n")
+        return tb(req)
+
+    real = st.torbox_key
+
+    async def counted():
+        reads.append(1)
+        return await real()
+
+    st.torbox_key = counted
+    try:
+        with mock_http(h):
+            res = await play(cached_only=True)
+    finally:
+        st.torbox_key = real
+    assert res["mode"] == "hls" and KEY not in json.dumps(res)
+    assert "mylist" not in paths and paths.count("createtorrent") == 1
+    assert len(reads) < 20
+    assert (await library.item_by_hash(H))["id"] == 7
+
+
+async def test_a_file_numbered_differently_after_adding_is_found_again():
+    await fast(True)
+    tb = TorBox(has=torrent(files=[{"id": 1, "name": "extra.mkv", "size": 50, "mimetype": "video/x-matroska"},
+                                   {"id": 2, "name": "Film.2024.2160p.WEB-DL.HEVC.mkv", "size": 9_000, "mimetype": "video/x-matroska"}]))
+    asked = []
+
+    def h(req):
+        if req.url.path.endswith("/checkcached") and req.url.params.get("list_files"):
+            return j({"success": True, "data": [torrent()]})
+        if req.url.path.endswith("/createstream"):
+            fid = req.url.params["file_id"]
+            asked.append(fid)
+            return j({"success": True, "data": {"hls_url": f"{CDN}/s/{fid}/index.m3u8?token={KEY}", "size": 50 if fid == "1" else 9_000, "metadata": {"audios": []}}})
+        return tb(req)
+
+    with mock_http(h):
+        assert (await play(cached_only=True))["mode"] == "hls"
+    assert asked == ["1", "2"]
+
+
+async def test_the_first_piece_is_asked_for_while_the_playlist_is_written():
+    await fast(True)
+    tb, pieces = TorBox(), []
+
+    def h(req):
+        if req.url.path.endswith(".ts"):
+            pieces.append((req.url.path, req.headers.get("range"), req.url.query))
+            return httpx.Response(206, content=b"x")
+        return tb(req)
+
+    with mock_http(h):
+        await play(cached_only=True, start=62.0)
+        await asyncio.gather(*hls._early)
+    assert pieces == [("/s/orig/video13.ts", "bytes=0-0", b"")]
