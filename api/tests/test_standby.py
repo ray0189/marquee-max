@@ -4,6 +4,7 @@ import json
 import time
 
 import pytest
+from sqlalchemy import delete
 
 from app import advanced, hls, limiter, prepare, rds, resolver, standby, tmdb, torbox
 from app.db import SessionLocal
@@ -19,6 +20,13 @@ def item(h=H, cached=True, **rel):
     title = rel.pop("title", "Film.2024.1080p.WEB-DL.x264.mkv")
     return {"hash": h, "title": title, "cached": cached, "size": rel.pop("size", 4e9), "score": rel.pop("score", 1),
             "release": {"resolution": 1080, "codec": "avc", "hdr": [], **rel}}
+
+
+@pytest.fixture(autouse=True)
+async def _no_history(_db):
+    async with SessionLocal() as db:  # other test files share the database
+        await db.execute(delete(History))
+        await db.commit()
 
 
 @pytest.fixture
