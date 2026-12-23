@@ -14,7 +14,7 @@ import { planFile, type Plan, type Stage } from "../lib/plan";
 import { prefs, setPrefs } from "../lib/prefs";
 import { currentMbps, hlsTuning } from "../lib/speed";
 import { preloadLoader } from "../lib/preload";
-import { joinRunning, takePrepared, usedPrepared, wantedHeight } from "../lib/prepare";
+import { fetchStart, joinRunning, takePrepared, usedPrepared, wantedHeight } from "../lib/prepare";
 import { afterHlsFailure, afterHlsStartError, canTranscode, hlsRetriesFor, BUSY_RETRIES, hlsStartLimitMs, retryPiece, startRoute, type StartRoute } from "../lib/route";
 import { audioScore, RemuxSession, remuxSupported, warmRemux } from "../lib/remux";
 import { PlayerControls, type AudioOption } from "./PlayerControls";
@@ -237,13 +237,15 @@ export function Player(p: Props) {
         let res: PlayResult | null;
         setStatus("Preparing the stream…");
         const target = { type: p.type, id: p.id, season: p.season, episode: p.episode };
-        const first = (await takePrepared(target, p.hash)) ?? (await joinRunning(`${p.type}:${p.id}:${p.season}:${p.episode}:${p.hash}`, () => playReq("auto")));
+        const made = await takePrepared(target, p.hash);
+        const first = made ?? (await joinRunning(`${p.type}:${p.id}:${p.season}:${p.episode}:${p.hash}`, () => playReq("auto")));
         if (cancelled) return;
         if (first.mode === "hls") {
           // The server keeps video off itself: TorBox's stream it is, straight from TorBox.
           route.current = "hls-only";
           tried.current.add("hls");
-          usedPrepared(target, p.hash);
+          if (made) usedPrepared(target, p.hash);
+          else fetchStart(first, resumeAt.current);
           return void setReady(first);
         }
         if (p.release && !remuxSupported() && playPath(p.release) === "hls") {

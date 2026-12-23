@@ -141,6 +141,13 @@ export async function takePrepared(t: Target, hash: string): Promise<PlayResult 
   return await e.result;
 }
 
+/** Nothing was prepared and the answer just came: fetch the start while the player is still being built. */
+export function fetchStart(r: PlayResult, at: number): void {
+  current = null;
+  void preloadHls(r.url, at, !isWebKit());
+  releasePreload(60_000);
+}
+
 /** The player loaded it: count the play. A later start (after an error, or another day) asks for its own stream. */
 export function usedPrepared(t: Target, hash: string): void {
   const key = keyOf(t);
