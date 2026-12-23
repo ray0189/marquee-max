@@ -8,7 +8,7 @@ import { epLabel, fmtTime } from "../lib/format";
 import type { Card, HistoryItem } from "../types";
 import { fadeIn } from "../lib/fade";
 import { measureSpeed } from "../lib/speed";
-import { prepareSource } from "../lib/prepare";
+import { askReady, preparedHash, prepareSource } from "../lib/prepare";
 import { rankForBrowser } from "../lib/rank";
 import { appFor, playerChoice } from "../lib/players";
 import { warmStreams } from "../lib/warm";
@@ -62,9 +62,10 @@ export default function Home() {
     let gone = false;
     const t = setTimeout(() => {
       // The first of Continue watching is the likeliest press of all: its stream is made ready too, at its place.
+      if (cont[0] && !appFor(playerChoice())) void askReady(cont[0], cont[0].position);
       cont.slice(0, 3).forEach((h, i) =>
         warmStreams(h.type, h.id, h.season, h.episode, (items) => {
-          if (i === 0 && !gone && !appFor(playerChoice())) prepareSource(h, rankForBrowser(items), h.position);
+          if (i === 0 && !gone && !appFor(playerChoice()) && !preparedHash(h)) prepareSource(h, rankForBrowser(items), h.position);
         }),
       );
       const top = data?.hero[0];

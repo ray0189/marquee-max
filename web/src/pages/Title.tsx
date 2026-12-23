@@ -7,7 +7,7 @@ import { Row } from "../components/Row";
 import { StreamList } from "../components/StreamList";
 import { fmtRuntime, fmtTime } from "../lib/format";
 import { appFor, playerChoice } from "../lib/players";
-import { prepareDelay, preparedHash, prepareSource } from "../lib/prepare";
+import { askReady, prepareDelay, preparedHash, prepareSource } from "../lib/prepare";
 import { useStreams } from "../lib/useStreams";
 import type { Episode, HistoryItem, MediaType, Meta, StreamItem } from "../types";
 import { fadeIn } from "../lib/fade";
@@ -59,6 +59,11 @@ export default function Title() {
   // Stayed on the page for a moment with a good source found: get it ready, at the place Play will start.
   const top = streams.items[0];
   const startAt = resumeable ? hist!.position : 0;
+  const known = !!meta && (mt === "movie" || (seasonNo != null && epNo != null));
+  useEffect(() => {
+    // The likely titles are kept ready by the server: no need to wait for the source search at all.
+    if (known && !appFor(playerChoice())) void askReady({ type: mt, id: tid, season: mt === "tv" ? seasonNo : null, episode: mt === "tv" ? epNo : null }, startAt);
+  }, [known, mt, tid, seasonNo, epNo, startAt]);
   useEffect(() => {
     if (!top || appFor(playerChoice())) return;
     const target = { type: mt, id: tid, season: mt === "tv" ? seasonNo : null, episode: mt === "tv" ? epNo : null };

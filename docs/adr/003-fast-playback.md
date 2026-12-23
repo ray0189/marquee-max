@@ -21,6 +21,17 @@ stream (3-5 s), the playlist (3-4 s, on every request) and the first segment (2-
 - Phones, small screens and slow links ask for 1080p, which TorBox also makes faster than 4K.
 - A stream with no picture is retried once at 1080p, then the next cached source starts at the same second.
 
+## Titles standing by (`api/app/standby.py`)
+
+Measured on an unseen film: finding a source 1.4-3.4 s, adding it 0.6-3.6 s, stream and playlist 4 s, first piece 1 s.
+None of that can be made instant, so it is done before anyone asks. Every 10 minutes the worker makes sure that up to
+20 titles (`delivery.standby_titles`, 0 turns it off) have a stream less than an hour old: what each person is in the
+middle of, then the top of the home page. `/api/ready` answers for them in one request, without a source list. They
+use one 1080p H.264 source, which suits every device. Any other title is prepared when its page opens, and its source
+search starts when its poster is pointed at or pressed.
+
+TorBox answers 404 for an item for a moment after adding it; adding and starting a stream both wait for that now.
+
 ## Limits (`api/app/prepare.py`)
 
 Cached films only, one at a time per link, 20 per link in 10 minutes, 30 library additions an hour for everyone, and a

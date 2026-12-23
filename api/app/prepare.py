@@ -52,7 +52,7 @@ async def run(info_hash: str, season: int | None, episode: int | None, ip: str, 
                                        provider="torbox" if new else None, max_height=max_height, cached_only=True)
         finally:
             if new:  # also when the stream failed: the film may have been added before that
-                await _remember(info_hash, started)
+                await remember(info_hash, started)
     except limiter.RateLimited:
         return None
     except (HTTPException, ProviderError) as e:
@@ -62,7 +62,7 @@ async def run(info_hash: str, season: int | None, episode: int | None, ip: str, 
         await redis.delete(busy)
 
 
-async def _remember(info_hash: str, started: float) -> None:
+async def remember(info_hash: str, started: float) -> None:
     item = await library.item_by_hash(info_hash)
     if item:
         await redis.hset(ADDED, info_hash, json.dumps({"id": item["id"], "at": started}))
@@ -87,8 +87,8 @@ async def cleanup() -> int:
     removed = 0
     for h, raw in (await redis.hgetall(ADDED)).items():
         rec = json.loads(raw)
-        if time.time() - rec["at"] < KEEP_S:
-            continue
+        if time.time() - rec["at"] < KEEP_S or await redis.sismember("standby:hashes", h):
+            continue  # recent, or kept ready on purpose (standby.py)
         try:
             item = await torbox.mylist_one(int(rec["id"]))
         except (torbox.TorBoxRateLimited, torbox.TorBoxAuthError):

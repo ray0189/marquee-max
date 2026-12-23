@@ -9,7 +9,7 @@ import { StreamList } from "../components/StreamList";
 import { epLabel } from "../lib/format";
 import { appFor, BROWSER, playerChoice } from "../lib/players";
 import { setPrefs } from "../lib/prefs";
-import { preparedHash, prepareSource } from "../lib/prepare";
+import { askReady, preparedHash, prepareSource } from "../lib/prepare";
 import { rankForBrowser } from "../lib/rank";
 import { nextSource } from "../lib/route";
 import { warmStreams } from "../lib/warm";
@@ -57,21 +57,37 @@ export default function Watch() {
   // plays here without TorBox's transcode, start almost at once; otherwise give slower indexers up to 4 s, since
   // early results are often not the best ones.
   const target = { type: mt, id: tid, season, episode };
+  const [asked, setAsked] = useState(false); // has the server said whether this title is standing by?
   useEffect(() => {
     // Made ready on the page before this one: play exactly that source, without waiting for the list.
-    const h = hash || player === "ask" || app ? null : preparedHash(target);
-    if (h) setSp((q) => new URLSearchParams({ ...Object.fromEntries(q), h }), { replace: true });
+    // Or kept ready by the server, which a quick question tells.
+    if (hash || player === "ask" || app) return;
+    let gone = false;
+    const use = (h: string | null) => !gone && h && setSp((q) => (q.get("h") ? q : new URLSearchParams({ ...Object.fromEntries(q), h })), { replace: true });
+    const known = preparedHash(target);
+    if (known) return use(known), undefined;
+    setAsked(false);
+    const done = (h: string | null) => {
+      use(h);
+      if (!gone) setAsked(true);
+    };
+    const late = setTimeout(() => done(null), 1500); // never hold up the usual way for long
+    void askReady(target, null).then(done);
+    return () => {
+      gone = true;
+      clearTimeout(late);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hash, mt, tid, season, episode, player, app]);
   useEffect(() => {
-    if (hash || !streams.items.length || player === "ask") return; // the best source depends on the player
+    if (hash || (!asked && !app) || !streams.items.length || player === "ask") return; // the best source depends on the player
     const top = streams.items[0];
     const sure = top.cached && (!!app || playPath(top.release) !== "hls");
     // An installed app plays any container or codec, so a cached top result is as good as it gets: barely wait.
-    const wait = streams.final ? 0 : sure ? (app && top.cached ? 300 : 1200) : 4000;
+    const wait = streams.final ? 0 : sure ? (app && top.cached ? 300 : 600) : 4000;
     const t = setTimeout(() => setSp((q) => (q.get("h") ? q : new URLSearchParams({ ...Object.fromEntries(q), h: streams.items[0].hash })), { replace: true }), wait);
     return () => clearTimeout(t);
-  }, [hash, streams.items, streams.final, setSp, player, app]);
+  }, [hash, asked, streams.items, streams.final, setSp, player, app]);
 
   const found = hash ? streams.items.find((i) => i.hash === hash) : undefined;
   const [grace, setGrace] = useState(true);

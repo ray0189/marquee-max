@@ -60,11 +60,16 @@ class TorBox(Provider):
         if not tid:
             return None
         full = None
-        for _ in range(4):  # cached torrents appear almost instantly
-            full = await tb.mylist_one(int(tid))
+        await redis.set(f"tb:new:{tid}", "1", ex=60)  # see stream()
+        for _ in range(10):  # cached torrents appear almost instantly; until then TorBox says 404
+            try:
+                full = await tb.mylist_one(int(tid))
+            except tb.TorBoxError as e:
+                if e.status != 404:
+                    raise
             if full and full.get("files"):
                 break
-            await asyncio.sleep(0.7)
+            await asyncio.sleep(0.4)
         return full or {"id": int(tid), "files": []}
 
     async def item(self, item_id: Any) -> dict | None:
@@ -81,7 +86,15 @@ class TorBox(Provider):
 
     async def stream(self, item_id: Any, file_id: Any, audio_index: int | None = None, subtitle_index: int | None = None,
                      max_height: int | None = None) -> dict:
-        return tb.normalize_stream(await tb.create_stream(int(item_id), int(file_id), audio_index, subtitle_index, max_height))
+        for left in range(5, -1, -1):
+            try:
+                return tb.normalize_stream(await tb.create_stream(int(item_id), int(file_id), audio_index, subtitle_index, max_height))
+            except tb.TorBoxError as e:
+                # Added seconds ago: TorBox's stream service may not know the item yet. Anything older is really gone.
+                if e.code != "ITEM_NOT_FOUND" or not left or not await redis.exists(f"tb:new:{item_id}"):
+                    raise
+                await asyncio.sleep(0.5)
+        raise AssertionError("unreachable")
 
     async def embeds_secret(self, url: str) -> bool:
         return await tb.embeds_key(url)

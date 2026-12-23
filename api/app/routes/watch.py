@@ -15,11 +15,12 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import advanced, audit, devices, hls, limiter, playback, prepare, resolver, search, subtitles, tmdb, torbox
+from .. import advanced, audit, devices, hls, limiter, playback, prepare, resolver, search, standby, subtitles, tmdb, torbox
 from ..hls import PLAYLIST_MAX as _HLS_PLAYLIST_MAX, rewrite_playlist
 from ..logsafe import public_error
 from ..config import cfg
 from ..providers import registry
+from ..providers.errors import ProviderError
 from ..db import get_db
 from ..deps import LinkInfo, _link_state, require_link
 from ..models import History, Link, iso, utcnow
@@ -356,6 +357,34 @@ async def prepare_play(body: PlayReq, request: Request, link: LinkInfo = Depends
     film = await _authorise(body)
     return {"result": await prepare.run(body.hash.lower(), body.season, body.episode, client_ip(request), link.id, film,
                                         link.device_id, body.max_height)}
+
+
+class ReadyReq(BaseModel):
+    media_type: MediaType
+    tmdb_id: int
+    season: int | None = None
+    episode: int | None = None
+    max_height: Literal[720, 1080] | None = None
+
+
+@router.post("/ready")
+async def ready_play(body: ReadyReq, request: Request, link: LinkInfo = Depends(require_link)):
+    """The stream already standing by for this title (standby.py), with the source it uses; nulls when there is none.
+    Quick by design: the title page asks before it has any source list."""
+    none = {"hash": None, "result": None}
+    if not await advanced.no_server_video():
+        return none
+    h = await standby.ready_hash(body.media_type, body.tmdb_id, body.season, body.episode)
+    if not h:
+        return none
+    m = await tmdb.meta(body.media_type, body.tmdb_id)
+    film = (m.get("title") or "", m.get("year")) if body.media_type == "movie" else None
+    try:
+        res = await playback.play(h, body.season, body.episode, "auto", client_ip(request), None, None, link.id, film, link.device_id,
+                                  max_height=body.max_height, cached_only=True)
+    except (HTTPException, ProviderError):
+        return none  # the usual way still works
+    return {"hash": h, "result": res}
 
 
 class UsedReq(BaseModel):

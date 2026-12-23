@@ -1,15 +1,26 @@
 import { Play } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { img } from "../api";
 import type { Card } from "../types";
 import { fadeIn } from "../lib/fade";
+import { askReady } from "../lib/prepare";
+import { warmStreams } from "../lib/warm";
 
 export function PosterCard({ item, className = "" }: { item: Card; className?: string }) {
   const src = img(item.poster, "w342");
   const [bad, setBad] = useState(false);
+  // Pointing at a film (or touching it) is a strong hint: start finding its sources before the page even opens.
+  const timer = useRef(0);
+  const soon = () => {
+    if (item.type === "movie") void askReady({ type: "movie", id: item.id }, null).then((h) => h || warmStreams("movie", item.id, null, null, undefined, true));
+  };
   return (
-    <Link to={`/title/${item.type}/${item.id}`} className={`poster group block shrink-0 snap-start outline-none ${className}`} title={item.title}>
+    <Link
+      onPointerEnter={(e) => e.pointerType === "mouse" && (timer.current = window.setTimeout(soon, 200))}
+      onPointerLeave={() => window.clearTimeout(timer.current)}
+      onClick={soon}
+      to={`/title/${item.type}/${item.id}`} className={`poster group block shrink-0 snap-start outline-none ${className}`} title={item.title}>
       <div className="poster-frame relative aspect-[2/3] overflow-hidden rounded-2xl bg-ink-800 ring-1 ring-white/[0.07]">
         {src && !bad ? (
           <img data-fade onLoad={fadeIn} src={src} alt="" loading="lazy" decoding="async" onError={() => setBad(true)} className="h-full w-full object-cover" />

@@ -4,7 +4,7 @@ vi.mock("../speed", () => ({ currentMbps: () => null }));
 vi.mock("../compat", () => ({ isWebKit: () => false, playPath: () => "direct" }));
 import { dropPreload, parseSegments, piecesFor, preloadHls, preloadLoader, takePreload } from "../preload";
 import type { PlayResult, StreamItem } from "../../types";
-import { heightFor, joinRunning, prepareDelay, preparedHash, prepareSource } from "../prepare";
+import { askReady, heightFor, joinRunning, prepareDelay, preparedHash, prepareSource } from "../prepare";
 import { afterHlsFailure, hlsStartLimitMs, nextSource } from "../route";
 
 const LIST = "#EXTM3U\n#EXTINF:5.0,\nhttps://cdn.example/a/0.ts\n#EXTINF:5.0,\n1.ts\n#EXTINF:4.5,\n2.ts\n#EXT-X-ENDLIST\n";
@@ -128,9 +128,9 @@ describe("when only TorBox's stream is allowed", () => {
 describe("when to prepare", () => {
   const it2 = (cached: boolean, codec: string) => ({ hash: "a", cached, release: { codec, resolution: 1080, container: "mp4", audio: ["aac"], hdr: [], flags: [], source: "web-dl" } }) as unknown as StreamItem;
   it("doesn't wait for the whole search when a good source is there", () => {
-    expect(prepareDelay(it2(true, "avc"), false)).toBe(1200);
-    expect(prepareDelay(it2(false, "avc"), false)).toBe(4000);
-    expect(prepareDelay(it2(false, "avc"), true)).toBe(1000);
+    expect(prepareDelay(it2(true, "avc"), false)).toBe(300);
+    expect(prepareDelay(it2(false, "avc"), false)).toBe(2500);
+    expect(prepareDelay(it2(false, "avc"), true)).toBe(100);
   });
   it("prepares the next cached source when the first is refused", async () => {
     const asked: string[] = [];
@@ -144,6 +144,24 @@ describe("when to prepare", () => {
     prepareSource(t, [{ ...it2(true, "avc"), hash: "a" }, { ...it2(false, "avc"), hash: "b" }, { ...it2(true, "avc"), hash: "c" }, { ...it2(true, "avc"), hash: "d" }], 0);
     await vi.waitFor(() => expect(preparedHash(t)).toBe("c"));
     expect(asked).toEqual(["a", "c"]);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("titles the server keeps ready", () => {
+  it("asks once for everyone waiting, and remembers the answer", async () => {
+    vi.stubGlobal("location", { href: "https://site.example/", origin: "https://site.example" });
+    let n = 0;
+    vi.stubGlobal("fetch", async () => {
+      n++;
+      return new Response(JSON.stringify({ hash: "r", result: { mode: "direct", url: "x" } }), { headers: { "content-type": "application/json" } });
+    });
+    const t = { type: "movie" as const, id: 88 };
+    expect(await Promise.all([askReady(t, null), askReady(t, 0)])).toEqual(["r", "r"]);
+    expect(preparedHash(t)).toBe("r");
+    expect(await askReady(t, null)).toBe("r");
+    expect(n).toBe(1);
+    expect(await askReady({ type: "tv", id: 1 }, 0)).toBeNull();
     vi.unstubAllGlobals();
   });
 });

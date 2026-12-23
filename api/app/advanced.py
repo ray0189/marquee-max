@@ -25,6 +25,7 @@ class Delivery(BaseModel):
     # Video never passes through this server: TorBox plays as HLS with every segment fetched from TorBox's CDN, and
     # all relays refuse video. Overrides both settings above. Off by default: an existing install is unchanged.
     no_server_video: bool = False
+    standby_titles: int = Field(20, ge=0, le=40)  # with it: titles kept ready to play (standby.py)
 
 
 class Advanced(BaseModel):
@@ -66,6 +67,7 @@ META: dict[str, tuple[str, str]] = {
     "delivery.relay_fallback": ("Relay video through this server", "When TorBox's link contains your account key, send the video through this server instead of refusing it. Needed for external apps like Infuse. Every byte then passes through the server: a whole film can be several GB of its bandwidth. \"Use .env\" follows TORBOX_RELAY_FALLBACK."),
     "delivery.direct_ts_segments": ("Direct TorBox segment delivery (experimental)", "Let browsers fetch TorBox HLS .ts segments straight from TorBox's CDN instead of through this server. Saves bandwidth, but those requests skip the invite and device checks: a revoked invite or removed device can keep loading segments it already knows. Off unless you accept that."),
     "delivery.no_server_video": ("Fast playback: never send video through this server", "Viewers get TorBox's stream straight from TorBox, prepared before they press Play. This server only sends the small playlist, and refuses to relay any video (this overrides the two settings above). TorBox converts the picture to H.264 with stereo sound; external apps get that stream too. A removed device can keep loading a stream it already opened. Needs TorBox Pro."),
+    "delivery.standby_titles": ("Titles kept ready to play", "With fast playback on, the worker keeps this many titles ready so they start at once: what everyone is watching, then the top of the home page. It adds them to your TorBox library (only ones TorBox already has cached) and removes them after two days if nobody played them. 0 turns it off."),
     "runtime.search_ingest_hours": ("Search catalogue refresh", "How often the worker refreshes the local search index from TMDB, in hours."),
 }
 

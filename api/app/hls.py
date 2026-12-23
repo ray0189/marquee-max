@@ -169,3 +169,29 @@ async def playlist(stream_url: str, path: str, query: str = "") -> str | None:
 async def ready(stream_url: str) -> bool:
     """Whether TorBox really serves this stream. Also leaves the playlist ready for the browser."""
     return await playlist(stream_url, urlsplit(stream_url).path.rsplit("/", 1)[-1]) is not None
+
+
+def _piece_at(text: str, at: float) -> str | None:
+    t = dur = 0.0
+    last = None
+    for line in text.splitlines():
+        if line.startswith("#EXTINF:"):
+            dur = float(re.split(r"[,\s]", line[8:], maxsplit=1)[0] or 0)
+        elif line and not line.startswith("#"):
+            last, t = line, t + dur
+            if at < t:
+                break
+    return last
+
+
+async def touch(stream_url: str, at: float) -> None:
+    """Make TorBox convert the piece at `at` seconds. Only the answer's headers are read: no video comes here."""
+    text = await playlist(stream_url, urlsplit(stream_url).path.rsplit("/", 1)[-1])
+    piece = _piece_at(text, at) if text else None
+    if not piece or not piece.startswith("https://"):
+        return
+    try:
+        up = await open_upstream("GET", piece, {"Range": "bytes=0-0"}, httpx.Timeout(15.0))
+        await up.aclose()
+    except httpx.HTTPError as e:
+        log.info("first piece not ready: %s", type(e).__name__)

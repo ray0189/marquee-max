@@ -194,12 +194,34 @@ async def prepared_loop() -> None:
             log.exception("prepared cleanup failed")
 
 
+async def standby_loop() -> None:
+    """Keeps likely titles ready to play (standby.py)."""
+    from . import standby
+
+    await asyncio.sleep(20)  # let the app and the library sync go first after a restart
+    while True:
+        if not await _paused():
+            t0, started, err = time.monotonic(), time.time(), None
+            try:
+                n = await standby.tick()
+                if n:
+                    log.info("%d titles ready to play", n)
+            except ProviderError as e:
+                log.warning("standby skipped: %s", e.code)
+                err = f"provider: {e.code}"
+            except Exception as e:  # noqa: BLE001
+                log.exception("standby failed")
+                err = type(e).__name__
+            _loop_done("standby", started, round((time.monotonic() - t0) * 1000), standby.EVERY_S, err)
+        await asyncio.sleep(standby.EVERY_S)
+
+
 async def main() -> None:
     global _concurrency
     await init_db()
     _concurrency = (await _runtime()).worker_concurrency  # read once at start (listed in advanced.RESTART_REQUIRED)
     log.info("worker started: ingest concurrency %d", _concurrency)
-    await asyncio.gather(library_loop(), ingest_loop(), heartbeat_loop(), backup_loop(), migration_loop(), prepared_loop())
+    await asyncio.gather(library_loop(), ingest_loop(), heartbeat_loop(), backup_loop(), migration_loop(), prepared_loop(), standby_loop())
 
 
 if __name__ == "__main__":
